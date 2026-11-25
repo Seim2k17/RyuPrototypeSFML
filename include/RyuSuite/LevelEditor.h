@@ -32,6 +32,7 @@
 
 #include <Ryu/Scene/SceneEnums.h>
 #include <Ryu/Physics/Physics.h>
+#include <RyuSuite/PerspectiveTiles.h>
 
 #include <box2d/box2d.h>
 #include <SFML/Graphics/Texture.hpp>
@@ -197,6 +198,18 @@ class Editor
     void loadReferenceImage(const std::string& path);
     /// draws the reference-image window (called while the editor is open)
     void drawReferenceImageWindow();
+
+    /// perspective-tile blockout generator: parameter window that renders
+    /// the solid-colour cabinet-projection tileset into
+    /// assets/scenes/tilesets/ and registers it as a normal tileset
+    /// (paint it with the tile tools; params persist in the settings json)
+    void drawPerspectiveTilesWindow();
+    /// writes the current perspective-tile params into the tileset png +
+    /// sidecar, refreshes it in the registry and hands it to the brush
+    void generatePerspectiveTileset();
+    bool mShowPerspectiveTiles{false};
+    bool mPerspectiveAutoGenerate{false};
+    RyuSuite::PerspectiveTileGenerator::Params mPerspectiveParams;
 
     /// optional persistence hook (see setLayoutSaveHook)
     std::function<void()> mLayoutSaveHook;

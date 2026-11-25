@@ -123,6 +123,13 @@ class SceneTextureRegistry
     /// back into the <id>.json sidecar; false when \p id is no tileset
     bool saveTilesetMetadata(const std::string& id);
 
+    /// refreshes (or freshly registers) the tileset \p id whose png + json
+    /// sidecar live in assets/scenes/tilesets/: reloads the image, re-reads
+    /// the sidecar metadata and recomputes the tile counts; used by the
+    /// level editor's perspective-tile generator after it rewrote the files
+    /// from parameters; false when the png does not exist or fails to load
+    bool refreshTileset(const std::string& id);
+
     /// plain white texture used when a registered file is missing or the
     /// id is unknown; guarantees rendering/editing never crash
     const sf::Texture& fallbackTexture() const;
@@ -143,6 +150,10 @@ class SceneTextureRegistry
 
     /// scans \p dir for pngs (+ json sidecars when \p asTilesets)
     void scanDirectory(const std::filesystem::path& dir, bool asTilesets);
+
+    /// reads the json sidecar next to the tileset entry's image and
+    /// recomputes its column/row counts from image + tile size
+    void finalizeTilesetEntry(Entry& entry);
 
     /// loads the image + tileset metadata of a registered entry; keeps the
     /// entry registered (but marked unloaded) when the file is gone

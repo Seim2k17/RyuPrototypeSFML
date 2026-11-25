@@ -1701,6 +1701,21 @@ Editor::saveEditorSettings()
           {"zoom", mReferenceZoom},
           {"opacity", mReferenceOpacity},
           {"visible", mShowReferenceImage}}} };
+    settings["perspectiveTiles"] = {
+        {"id", mPerspectiveParams.tilesetId},
+        {"tileSize", mPerspectiveParams.tileSizePx},
+        {"depth", mPerspectiveParams.depthPx},
+        {"angle", mPerspectiveParams.angleDeg},
+        {"autoGenerate", mPerspectiveAutoGenerate},
+        {"front", nlohmann::json::array(
+            { mPerspectiveParams.frontColor.r, mPerspectiveParams.frontColor.g,
+              mPerspectiveParams.frontColor.b })},
+        {"top", nlohmann::json::array(
+            { mPerspectiveParams.topColor.r, mPerspectiveParams.topColor.g,
+              mPerspectiveParams.topColor.b })},
+        {"side", nlohmann::json::array(
+            { mPerspectiveParams.sideColor.r, mPerspectiveParams.sideColor.g,
+              mPerspectiveParams.sideColor.b })}};
     oSet << settings.dump(2) << "\n";
     fmt::print("LevelEditor: saved editor-settings to {}\n",
                mSettingsPath);
@@ -1733,6 +1748,43 @@ Editor::loadEditorSettings()
             {
                 loadReferenceImage(path);
             }
+        }
+        if (settings.contains("perspectiveTiles"))
+        {
+            const auto& perspective = settings["perspectiveTiles"];
+            mPerspectiveParams.tilesetId
+                = perspective.value("id", "perspective_tiles");
+            mPerspectiveParams.tileSizePx = std::clamp(
+                perspective.value("tileSize", 32), 8, 256);
+            mPerspectiveParams.depthPx
+                = std::clamp(perspective.value("depth", 12.f), 0.f, 96.f);
+            mPerspectiveParams.angleDeg = std::clamp(
+                perspective.value("angle", 30.f), 0.f, 75.f);
+            mPerspectiveAutoGenerate
+                = perspective.value("autoGenerate", false);
+            const auto loadColor = [](const nlohmann::json& json,
+                                     std::uint8_t defaultGray) -> sf::Color
+            {
+                if (not json.is_array() or json.size() < 3)
+                {
+                    return { defaultGray, defaultGray, defaultGray };
+                }
+                return { static_cast<std::uint8_t>(json.at(0).get<int>()),
+                         static_cast<std::uint8_t>(json.at(1).get<int>()),
+                         static_cast<std::uint8_t>(json.at(2).get<int>()) };
+            };
+            mPerspectiveParams.frontColor = loadColor(
+                perspective.contains("front") ? perspective["front"]
+                                              : nlohmann::json(),
+                188);
+            mPerspectiveParams.topColor = loadColor(
+                perspective.contains("top") ? perspective["top"]
+                                             : nlohmann::json(),
+                132);
+            mPerspectiveParams.sideColor = loadColor(
+                perspective.contains("side") ? perspective["side"]
+                                              : nlohmann::json(),
+                96);
         }
         fmt::print("LevelEditor: loaded editor-settings from {}\n",
                    mSettingsPath);
@@ -2322,6 +2374,11 @@ Editor::drawToolSidebar()
     toolButton("Tile paint", Tool::TilePlacer);
     toolButton("Tile erase", Tool::TileRemover);
     ImGui::Separator();
+    if (ImGui::Button("Perspective tiles...", ImVec2(-FLT_MIN, 0.f)))
+    {
+        mShowPerspectiveTiles = true;
+    }
+    ImGui::Separator();
     ImGui::BeginDisabled();
     toolButton("Edit", Tool::Edit);
     ImGui::EndDisabled();
@@ -2378,6 +2435,146 @@ Editor::drawToolSidebar()
     {
         mShowReferenceImage = not mShowReferenceImage;
     }
+
+    ImGui::End();
+}
+
+/// ---- perspective-tile generator window ----------------------------------
+
+void
+Editor::generatePerspectiveTileset()
+{
+    if (mWorld == nullptr) { return; }
+    // only ids that survive as file stems / object texture ids
+    std::string id;
+    for (const char c : mPerspectiveParams.tilesetId)
+    {
+        id += (std::isalnum(static_cast<unsigned char>(c)) or c == '_') ? c
+                                                                       : '_';
+    }
+    if (id.empty()) { id = "perspective_tiles"; }
+    mPerspectiveParams.tilesetId = id;
+    if (not RyuSuite::PerspectiveTileGenerator::generate(
+            mPerspectiveParams, mWorld->getTextureRegistry()))
+    {
+        return;
+    }
+    // hand the full-cube tile to the paint brush right away: pick other
+    // variants (front+top, front+side, front only, mirrored row) through
+    // the texture picker
+    mEditTextureId = mPerspectiveParams.tilesetId;
+    mEditTileCol = 0;
+    mEditTileRow = 0;
+    if (tileToolActive()) { syncTileGridToBrush(); }
+}
+
+void
+Editor::drawPerspectiveTilesWindow()
+{
+    if (not mShowPerspectiveTiles) { return; }
+    ImGui::SetNextWindowSize({ 400.f, 0.f }, ImGuiCond_Appearing);
+    if (not ImGui::Begin("Perspective tiles", &mShowPerspectiveTiles))
+    {
+        ImGui::End();
+        return;
+    }
+    ImGui::TextWrapped(
+        "Blockout tileset with cabinet-projection cube tiles: solid "
+        "colours, bright front face, shaded top + side. It is written to "
+        "assets/scenes/tilesets/ and registered like any tileset - paint "
+        "it with the tile tools (variants via the texture picker).");
+    ImGui::Spacing();
+
+    bool changed = false;
+
+    char idBuf[64] = {};
+    std::strncpy(idBuf, mPerspectiveParams.tilesetId.c_str(),
+                 sizeof(idBuf) - 1);
+    if (ImGui::InputText("Tileset id", idBuf, sizeof(idBuf)))
+    {
+        mPerspectiveParams.tilesetId = idBuf;
+    }
+
+    if (ImGui::InputInt("Tile size px", &mPerspectiveParams.tileSizePx, 8))
+    {
+        mPerspectiveParams.tileSizePx
+            = std::clamp(mPerspectiveParams.tileSizePx, 8, 256);
+        changed = true;
+    }
+    if (ImGui::SliderFloat("Depth px", &mPerspectiveParams.depthPx, 0.f,
+                           96.f, "%.0f px"))
+    {
+        changed = true;
+    }
+    if (ImGui::SliderFloat("Angle", &mPerspectiveParams.angleDeg, 0.f,
+                           75.f, "%.0f deg"))
+    {
+        changed = true;
+    }
+
+    auto colorEdit = [](const char* label, sf::Color& color) -> bool
+    {
+        std::array<float, 3> rgb{ color.r / 255.f, color.g / 255.f,
+                                  color.b / 255.f };
+        if (not ImGui::ColorEdit3(label, rgb.data())) { return false; }
+        color = sf::Color(static_cast<std::uint8_t>(rgb.at(0) * 255.f),
+                          static_cast<std::uint8_t>(rgb.at(1) * 255.f),
+                          static_cast<std::uint8_t>(rgb.at(2) * 255.f));
+        return true;
+    };
+    changed |= colorEdit("Front", mPerspectiveParams.frontColor);
+    changed |= colorEdit("Top", mPerspectiveParams.topColor);
+    changed |= colorEdit("Side", mPerspectiveParams.sideColor);
+
+    if (ImGui::Checkbox("Auto-generate on change", &mPerspectiveAutoGenerate))
+    {
+        if (mPerspectiveAutoGenerate) { changed = true; }
+    }
+
+    if (changed and mPerspectiveAutoGenerate)
+    {
+        generatePerspectiveTileset();
+    }
+    if (ImGui::Button("Generate / update tileset",
+                      ImVec2(-FLT_MIN, 0.f)))
+    {
+        generatePerspectiveTileset();
+    }
+
+    // live preview of the generated tileset, scaled up (blockout tiles
+    // are small); clickable to pick the full-cube tile as the brush
+    if (mWorld != nullptr)
+    {
+        const sf::Texture* texture
+            = mWorld->getTextureRegistry().texture(
+                mPerspectiveParams.tilesetId);
+        if (texture != nullptr)
+        {
+            const sf::Vector2u size = texture->getSize();
+            if (size.x > 0 and size.y > 0)
+            {
+                const float scale = std::min(360.f / size.x, 128.f / size.y);
+                sf::Sprite sprite(*texture);
+                if (ImGui::ImageButton("perspective_preview", sprite,
+                                       { size.x * scale, size.y * scale }))
+                {
+                    mEditTextureId = mPerspectiveParams.tilesetId;
+                    mEditTileCol = 0;
+                    mEditTileRow = 0;
+                    if (tileToolActive()) { syncTileGridToBrush(); }
+                }
+                if (ImGui::IsItemHovered())
+                {
+                    ImGui::SetTooltip("Pick the full-cube tile as brush");
+                }
+            }
+        }
+    }
+
+    ImGui::Spacing();
+    ImGui::TextDisabled("variants: cube | front+top | front+side | front");
+    ImGui::TextDisabled("row 0 extrudes up-right, row 1 up-left");
+    ImGui::TextDisabled("the front face is the walkable/collidable cell");
 
     ImGui::End();
 }
@@ -4218,6 +4415,7 @@ Editor::createEditorWidgets(bool *p_open)
     drawRenameWindow();
     drawCreateLevelWindow();
     drawEditorSettings();
+    drawPerspectiveTilesWindow();
     drawToolContextMenu();
 }
 

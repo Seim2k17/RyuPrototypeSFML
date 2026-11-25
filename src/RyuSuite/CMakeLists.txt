@@ -1,6 +1,7 @@
 set (SRC 
      "RAnimator.cpp"
      "LevelEditor.cpp"
+     "PerspectiveTiles.cpp"
      "ScriptEditor.cpp"
      "../Scripting/ScriptGraph.cpp"
      "${imnodes_SOURCE_DIR}/imnodes.cpp"
@@ -9,6 +10,7 @@ set (SRC
 set(HEADER
      "${RyuPrototype_SOURCE_DIR}/include/RyuSuite/RAnimator.h"
      "${RyuPrototype_SOURCE_DIR}/include/RyuSuite/LevelEditor.h"
+     "${RyuPrototype_SOURCE_DIR}/include/RyuSuite/PerspectiveTiles.h"
      "${RyuPrototype_SOURCE_DIR}/include/RyuSuite/ScriptEditor.h"
      "${RyuPrototype_SOURCE_DIR}/include/Ryu/Scripting/ScriptGraph.h"
 )

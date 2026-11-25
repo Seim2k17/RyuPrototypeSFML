@@ -163,6 +163,60 @@ SceneTextureRegistry::addLegacyEntries(const std::string& scenesDirectory)
 }
 
 void
+SceneTextureRegistry::finalizeTilesetEntry(Entry& entry)
+{
+    readTilesetSidecar(entry.image.parent_path()
+                           / (entry.image.stem().string() + ".json"),
+                       entry.tileset);
+    const auto size = entry.texture.getSize();
+    const auto usableX = static_cast<int>(std::max(
+        0, static_cast<int>(size.x) - 2 * entry.tileset.margin
+            + entry.tileset.spacing));
+    const auto usableY = static_cast<int>(std::max(
+        0, static_cast<int>(size.y) - 2 * entry.tileset.margin
+            + entry.tileset.spacing));
+    const auto stepX = entry.tileset.tileWidth + entry.tileset.spacing;
+    const auto stepY = entry.tileset.tileHeight + entry.tileset.spacing;
+    entry.tileset.columns = stepX > 0 ? usableX / stepX : 0;
+    entry.tileset.rows = stepY > 0 ? usableY / stepY : 0;
+}
+
+bool
+SceneTextureRegistry::refreshTileset(const std::string& id)
+{
+    const auto png = std::filesystem::path("assets/scenes/tilesets")
+        / (id + ".png");
+    std::error_code ec;
+    if (not std::filesystem::exists(png, ec))
+    {
+        fmt::print("TextureRegistry: refreshTileset '{}': no png at {}.\n",
+                   id, png.string());
+        return false;
+    }
+    if (find(id) == nullptr)
+    {
+        addEntry(id, png, true);
+    }
+    else
+    {
+        Entry& entry = *find(id);
+        entry.image = png;
+        entry.loaded = entry.texture.loadFromFile(png);
+        if (std::find(mTilesetIds.begin(), mTilesetIds.end(), id)
+            == mTilesetIds.end())
+        {
+            mTilesetIds.push_back(id);
+        }
+    }
+    finalizeTilesetEntry(mEntries.at(id));
+    const auto& info = mEntries.at(id).tileset;
+    fmt::print("TextureRegistry: refreshed tileset '{}' {}x{} tiles of "
+               "{}x{}.\n",
+               id, info.columns, info.rows, info.tileWidth, info.tileHeight);
+    return mEntries.at(id).loaded;
+}
+
+void
 SceneTextureRegistry::load(const std::string& scenesDirectory)
 {
     mEntries.clear();
@@ -183,26 +237,11 @@ SceneTextureRegistry::load(const std::string& scenesDirectory)
     // (image-only entries registered above keep the default metadata)
     for (const auto& id : mTilesetIds)
     {
-        Entry& entry = mEntries.at(id);
-        readTilesetSidecar(entry.image.parent_path()
-                               / (entry.image.stem().string() + ".json"),
-                           entry.tileset);
-        const auto size = entry.texture.getSize();
-        const auto usableX = static_cast<int>(std::max(
-            0, static_cast<int>(size.x) - 2 * entry.tileset.margin
-                + entry.tileset.spacing));
-        const auto usableY = static_cast<int>(std::max(
-            0, static_cast<int>(size.y) - 2 * entry.tileset.margin
-                + entry.tileset.spacing));
-        const auto stepX =
-            entry.tileset.tileWidth + entry.tileset.spacing;
-        const auto stepY =
-            entry.tileset.tileHeight + entry.tileset.spacing;
-        entry.tileset.columns = stepX > 0 ? usableX / stepX : 0;
-        entry.tileset.rows = stepY > 0 ? usableY / stepY : 0;
+        finalizeTilesetEntry(mEntries.at(id));
+        const auto& info = mEntries.at(id).tileset;
         fmt::print("TextureRegistry: tileset '{}' {}x{} tiles of {}x{}.\n",
-                   id, entry.tileset.columns, entry.tileset.rows,
-                   entry.tileset.tileWidth, entry.tileset.tileHeight);
+                   id, info.columns, info.rows, info.tileWidth,
+                   info.tileHeight);
     }
 
     fmt::print("TextureRegistry: {} textures ({} whole images, {} tilesets).\n",
