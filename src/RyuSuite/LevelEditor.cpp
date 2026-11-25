@@ -1703,7 +1703,9 @@ Editor::saveEditorSettings()
           {"visible", mShowReferenceImage}}} };
     settings["perspectiveTiles"] = {
         {"id", mPerspectiveParams.tilesetId},
-        {"tileSize", mPerspectiveParams.tileSizePx},
+        {"tileWidth", mPerspectiveParams.tileWidthPx},
+        {"tileHeight", mPerspectiveParams.tileHeightPx},
+        {"frontHeight", mPerspectiveParams.frontHeightPx},
         {"depth", mPerspectiveParams.depthPx},
         {"angle", mPerspectiveParams.angleDeg},
         {"autoGenerate", mPerspectiveAutoGenerate},
@@ -1754,8 +1756,12 @@ Editor::loadEditorSettings()
             const auto& perspective = settings["perspectiveTiles"];
             mPerspectiveParams.tilesetId
                 = perspective.value("id", "perspective_tiles");
-            mPerspectiveParams.tileSizePx = std::clamp(
-                perspective.value("tileSize", 32), 8, 256);
+            mPerspectiveParams.tileWidthPx = std::clamp(
+                perspective.value("tileWidth", 32), 8, 512);
+            mPerspectiveParams.tileHeightPx = std::clamp(
+                perspective.value("tileHeight", 32), 8, 256);
+            mPerspectiveParams.frontHeightPx = std::clamp(
+                perspective.value("frontHeight", 16.f), 1.f, 256.f);
             mPerspectiveParams.depthPx
                 = std::clamp(perspective.value("depth", 12.f), 0.f, 96.f);
             mPerspectiveParams.angleDeg = std::clamp(
@@ -2495,10 +2501,22 @@ Editor::drawPerspectiveTilesWindow()
         mPerspectiveParams.tilesetId = idBuf;
     }
 
-    if (ImGui::InputInt("Tile size px", &mPerspectiveParams.tileSizePx, 8))
+    if (ImGui::InputInt("Tile width px", &mPerspectiveParams.tileWidthPx, 8))
     {
-        mPerspectiveParams.tileSizePx
-            = std::clamp(mPerspectiveParams.tileSizePx, 8, 256);
+        mPerspectiveParams.tileWidthPx
+            = std::clamp(mPerspectiveParams.tileWidthPx, 8, 512);
+        changed = true;
+    }
+    if (ImGui::InputInt("Tile height px", &mPerspectiveParams.tileHeightPx, 8))
+    {
+        mPerspectiveParams.tileHeightPx
+            = std::clamp(mPerspectiveParams.tileHeightPx, 8, 256);
+        changed = true;
+    }
+    if (ImGui::SliderFloat("Block height px",
+                           &mPerspectiveParams.frontHeightPx, 1.f, 128.f,
+                           "%.0f px"))
+    {
         changed = true;
     }
     if (ImGui::SliderFloat("Depth px", &mPerspectiveParams.depthPx, 0.f,
@@ -2572,9 +2590,11 @@ Editor::drawPerspectiveTilesWindow()
     }
 
     ImGui::Spacing();
-    ImGui::TextDisabled("variants: cube | front+top | front+side | front");
+    ImGui::TextDisabled("cols: solid, slab, slab+top, cube,");
+    ImGui::TextDisabled("      top only*, side only*, solid+side");
     ImGui::TextDisabled("row 0 extrudes up-right, row 1 up-left");
-    ImGui::TextDisabled("the front face is the walkable/collidable cell");
+    ImGui::TextDisabled("*cosmetic overlays: no collision, paint freely");
+    ImGui::TextDisabled("the front faces connect side by side like 2D");
 
     ImGui::End();
 }

@@ -91,71 +91,122 @@ namespace RyuSuite
 {
 
 void
-PerspectiveTileGenerator::depthOffsets(const Params& params,
-                                       int& outOffsetX, int& outOffsetY)
+PerspectiveTileGenerator::geometry(const Params& params, int& outOffsetX,
+                                    int& outOffsetY, int& outFrontHeight)
 {
-    const int tile = std::max(4, params.tileSizePx);
+    const int w = std::max(4, params.tileWidthPx);
+    const int h = std::max(4, params.tileHeightPx);
     const float rad = params.angleDeg * 3.14159265358979f / 180.f;
-    const int ox = static_cast<int>(std::lround(
-        params.depthPx * std::cos(rad)));
-    const int oy = static_cast<int>(std::lround(
-        params.depthPx * std::sin(rad)));
-    // keep at least half of the tile as the bright front face
-    outOffsetX = std::clamp(ox, 0, tile / 2);
-    outOffsetY = std::clamp(oy, 0, tile / 2);
+    outOffsetX = std::clamp(
+        static_cast<int>(std::lround(params.depthPx * std::cos(rad))),
+        0, w / 2);
+    outOffsetY = std::clamp(
+        static_cast<int>(std::lround(params.depthPx * std::sin(rad))),
+        0, h / 2);
+    outFrontHeight = std::clamp(
+        static_cast<int>(std::lround(params.frontHeightPx)), 1, h);
 }
 
 void
 PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
                                      int variant, int offsetX, int offsetY,
-                                     bool mirror)
+                                     int frontHeight, bool mirror)
 {
-    const int t = std::max(4, params.tileSizePx);
-    // front face sits bottom(-left/-right), extrusion goes up
-    const int frontX0 = mirror ? offsetX : 0;
-    const int frontX1 = mirror ? t : t - offsetX;
-    const int frontY0 = offsetY;
-    const int frontY1 = t;
+    const int w = std::max(4, params.tileWidthPx);
+    const int h = std::max(4, params.tileHeightPx);
+    // horizontal mirroring: the mirrored depth direction is -offsetX
+    const int dir = mirror ? -offsetX : offsetX;
+    // x where the side shade stripe attaches: right edge (row 0),
+    // left edge (mirrored row 1)
+    const int sideX0 = mirror ? 0 : w - offsetX;
+    const int sideX1 = mirror ? offsetX : w;
+
+    // the bright block front: full cell width, \p frontHeight px tall,
+    // anchored at the cell bottom
+    const int frontY0 = h - frontHeight;
     const auto front = [&]()
     {
-        fillRect(tile, frontX0, frontY0, frontX1 - 1, frontY1 - 1,
-                 params.frontColor);
+        fillRect(tile, 0, frontY0, w - 1, h - 1, params.frontColor);
     };
-
-    // horizontal mirror: the mirrored extrusion direction is -offsetX
-    const int dir = mirror ? -offsetX : offsetX;
-    const auto topQuad = std::vector<sf::Vector2f>{
-        { static_cast<float>(frontX0), static_cast<float>(frontY0) },
-        { static_cast<float>(frontX1), static_cast<float>(frontY0) },
-        { static_cast<float>(frontX1 + dir), 0.f },
-        { static_cast<float>(frontX0 + dir), 0.f },
+    // the top face: parallelogram sitting on the front's top edge
+    // (\p baseY), extruded up by \p dir x \p offsetY; clipped to the
+    // cell, so a run of these tiles reads as the stepped staggered
+    // perspective band of the reference tiles
+    const auto top = [&](int baseY)
+    {
+        baseY = std::clamp(baseY, 0, h);
+        const int backY = std::max(0, baseY - offsetY);
+        // front edge = full cell width at baseY, back edge = the same
+        // width shifted by (dir, -offsetY); the canvas clips the parts
+        // that reach beyond the cell
+        fillQuad(tile,
+                 { { 0.f, static_cast<float>(baseY) },
+                   { static_cast<float>(w), static_cast<float>(baseY) },
+                   { static_cast<float>(w + dir),
+                     static_cast<float>(backY) },
+                   { static_cast<float>(dir),
+                     static_cast<float>(backY) } },
+                 params.topColor);
     };
-    const auto sideQuad = std::vector<sf::Vector2f>{
-        { static_cast<float>(frontX1), static_cast<float>(frontY0) },
-        { static_cast<float>(frontX1 + dir), 0.f },
-        { static_cast<float>(frontX1 + dir),
-          static_cast<float>(t - offsetY) },
-        { static_cast<float>(frontX1), static_cast<float>(t) },
+    // side face: solid shade stripe over the whole visible block + its
+    // depth rise (front height + top rise, plus the mirrored delta at
+    // the stripe's outer edge)
+    const auto side = [&](int baseY)
+    {
+        baseY = std::clamp(baseY, 0, h);
+        const int rise = std::max(0, baseY - offsetY);
+        const int x0 = std::clamp(sideX0, 0, w);
+        const int x1 = std::clamp(sideX1, 0, w);
+        if (x1 <= x0) { return; }
+        if (rise < h)
+        {
+            fillRect(tile, x0, rise, x1 - 1, h - 1, params.sideColor);
+        }
+        // the stripe's top edge follows the extrusion direction
+        fillQuad(tile,
+                 { { static_cast<float>(x0), static_cast<float>(rise) },
+                   { static_cast<float>(x1), static_cast<float>(rise) },
+                   { static_cast<float>(x1 + dir),
+                     static_cast<float>(std::max(0, rise - offsetY)) },
+                   { static_cast<float>(x0 + dir),
+                     static_cast<float>(std::max(0, rise - offsetY)) } },
+                 params.sideColor);
     };
 
     switch (variant)
     {
-    case FullCube:
-        fillQuad(tile, topQuad, params.topColor);
-        fillQuad(tile, sideQuad, params.sideColor);
+    case Solid:
+        // plain 2D blockout fill: connects side by side like any tile
+        fillRect(tile, 0, 0, w - 1, h - 1, params.frontColor);
+        break;
+    case Slab:
         front();
         break;
-    case FrontTop:
-        fillQuad(tile, topQuad, params.topColor);
+    case SlabTop:
         front();
+        top(frontY0);
         break;
-    case FrontSide:
-        fillQuad(tile, sideQuad, params.sideColor);
+    case Cube:
         front();
+        side(frontY0);
+        top(frontY0);
         break;
-    case FrontOnly:
+    case TopOnly:
+        // cosmetic depth overlay: painted onto/above the faces of a
+        // run; its band sits at the bottom of its own cell
+        top(h);
+        break;
+    case SideOnly:
+        // cosmetic side overlay: full-height shade stripe at the
+        // extrusion side of the cell
+        side(0);
+        break;
+    case SolidSide:
+        // bright fill with a dark edge stripe (wall-run ends)
+        fillRect(tile, 0, 0, w - 1, h - 1, params.frontColor);
+        side(0);
+        break;
     default:
-        front();
         break;
     }
 }
@@ -165,27 +216,30 @@ PerspectiveTileGenerator::renderTileset(const Params& params)
 {
     int offsetX = 0;
     int offsetY = 0;
-    depthOffsets(params, offsetX, offsetY);
-    const int t = std::max(4, params.tileSizePx);
-    sf::Image tileset{ sf::Vector2u{ static_cast<unsigned>(t
-                                             * VariantCount),
-                                         static_cast<unsigned>(t * 2) },
+    int frontHeight = 0;
+    geometry(params, offsetX, offsetY, frontHeight);
+    const int w = std::max(4, params.tileWidthPx);
+    const int h = std::max(4, params.tileHeightPx);
+    sf::Image tileset{ sf::Vector2u{
+                           static_cast<unsigned>(w * VariantCount),
+                           static_cast<unsigned>(h * 2) },
                        sf::Color::Transparent };
-    sf::Image tile{ sf::Vector2u{ static_cast<unsigned>(t),
-                                 static_cast<unsigned>(t) },
+    sf::Image tile{ sf::Vector2u{ static_cast<unsigned>(w),
+                                   static_cast<unsigned>(h) },
                     sf::Color::Transparent };
     for (int row = 0; row < 2; ++row)
     {
         for (int col = 0; col < VariantCount; ++col)
         {
             // a fresh transparent tile per variant
-            tile = sf::Image{ sf::Vector2u{ static_cast<unsigned>(t),
-                                            static_cast<unsigned>(t) },
+            tile = sf::Image{ sf::Vector2u{ static_cast<unsigned>(w),
+                                            static_cast<unsigned>(h) },
                               sf::Color::Transparent };
-            renderTile(tile, params, col, offsetX, offsetY, row == 1);
+            renderTile(tile, params, col, offsetX, offsetY, frontHeight,
+                       row == 1);
             tileset.copy(tile, sf::Vector2u{
-                                   static_cast<unsigned>(col * t),
-                                   static_cast<unsigned>(row * t) });
+                                   static_cast<unsigned>(col * w),
+                                   static_cast<unsigned>(row * h) });
         }
     }
     return tileset;
@@ -206,41 +260,50 @@ PerspectiveTileGenerator::generate(const Params& params,
     const sf::Image tileset = renderTileset(params);
     if (not tileset.saveToFile(png))
     {
-        fmt::print("PerspectiveTiles: could not write {}.\\n",
+        fmt::print("PerspectiveTiles: could not write {}.\n",
                    png.string());
         return false;
     }
 
-    // sidecar: uniform square grid, full-cell collision (the painted
-    // object keeps its physics box; use the tile collision editor for
-    // partial hulls / slope-free blockouts)
+    // sidecar: uniform grid in the tile size, full-cell collision for
+    // the block faces; the pure cosmetic overlays (TopOnly/SideOnly)
+    // carry no collision so they can be painted over running geometry
+    nlohmann::json tiles = nlohmann::json::object();
+    for (int row = 0; row < 2; ++row)
+    {
+        tiles[fmt::format("{},{}", static_cast<int>(TopOnly), row)]
+            = { "collision", "none" };
+        tiles[fmt::format("{},{}", static_cast<int>(SideOnly), row)]
+            = { "collision", "none" };
+    }
     const nlohmann::json json = {
-        { "tileSize", nlohmann::json::array({ params.tileSizePx,
-                                              params.tileSizePx }) },
+        { "tileSize", nlohmann::json::array({ params.tileWidthPx,
+                                              params.tileHeightPx }) },
         { "margin", 0 },
         { "spacing", 0 },
-        { "tiles", nlohmann::json::object() },
+        { "tiles", tiles },
     };
     {
         std::ofstream out(sidecar);
         if (not out.is_open())
         {
-            fmt::print("PerspectiveTiles: could not write {}.\\n",
+            fmt::print("PerspectiveTiles: could not write {}.\n",
                        sidecar.string());
             return false;
         }
-        out << json.dump(2) << "\\n";
+        out << json.dump(2) << "\n";
     }
 
     if (not registry.refreshTileset(params.tilesetId))
     {
         return false;
     }
-    fmt::print("PerspectiveTiles: generated tileset '{}' ({}x{} tiles of "
-               "{}x{}, depth {}px at {} deg).\\n",
-               params.tilesetId, static_cast<int>(VariantCount), 2,
-               params.tileSizePx,
-               params.tileSizePx, params.depthPx, params.angleDeg);
+    fmt::print("PerspectiveTiles: generated tileset '{}' (2 rows x {} "
+               "tiles of {}x{}, block height {} px, depth {} px at {} "
+               "deg).\n",
+               params.tilesetId, static_cast<int>(VariantCount),
+               params.tileWidthPx, params.tileHeightPx,
+               params.frontHeightPx, params.depthPx, params.angleDeg);
     return true;
 }
 

@@ -1,24 +1,33 @@
 /**
  * Procedural perspective blockout tiles for the level editor (F3).
  *
- * Generates a tileset of cabinet-projection cube tiles out of tweakable
- * parameters (tile size, extrusion depth, extrusion angle, solid face
- * colours: bright front, shaded top + side) and writes it as a normal
- * png + json-sidecar tileset into assets/scenes/tilesets/, so it is
- * picked up by the texture registry, the texture picker and the tile
- * paint tools like any hand-drawn tileset.
+ * Generates a tileset of cabinet-projection blockout tiles out of
+ * tweakable parameters (tile size, block height, extrusion depth,
+ * extrusion angle, solid face colours: bright front, shaded top +
+ * side) and writes it as a normal png + json-sidecar tileset into
+ * assets/scenes/tilesets/, so it is picked up by the texture registry,
+ * the texture picker and the tile paint tools like any hand-drawn
+ * tileset.
  *
- * Tileset layout (2 rows x 4 columns of square tiles):
- * - column 0: full cube (front + top + side)
- * - column 1: front + top (floor / wall runs)
- * - column 2: front + side
- * - column 3: front only (plain blockout fill)
+ * The faces are AVAILABLE SEPARATELY so painted blocks connect side by
+ * side like with a normal 2D tileset: the front faces span the full
+ * cell width/height and the depth extrusion (top band) + side shading
+ * are offered as their own cosmetic-only overlay tiles to paint on top
+ * of / next to solid runs, plus a few combined presets for quick
+ * floors and standalone blocks.
+ *
+ * Tileset layout (2 rows x 7 columns of square tiles):
+ * - column 0: solid - full-cell front face (plain 2D blockout fill)
+ * - column 1: slab - front strip of the chosen block height at the
+ *            bottom of the cell (transparent above)
+ * - column 2: slab + depth top band - the floor tile (Prince-of-Persia
+ *            style: bright front strip, shaded perspective band above)
+ * - column 3: cube - slab + top band + side shade, the standalone
+ *            stepped block
+ * - column 4: top band only - cosmetic depth overlay, no collision
+ * - column 5: side shade only - cosmetic side overlay, no collision
+ * - column 6: solid + side shade - bright fill with a dark edge strip
  * - row 0 extrudes up-right, row 1 is the mirrored up-left variant
- *
- * The front face of each tile fills the lower part of the tile cell;
- * the depth extrusion (top + side faces) fills the upper/right part, so
- * neighbouring painted tiles read like the stepped Prince-of-Persia
- * style perspective with shaded side/top faces.
  *
  * @author: Simon Nguyen
  * @date: 04/25/2025
@@ -41,8 +50,13 @@ class PerspectiveTileGenerator
   public:
     struct Params
     {
-        /// square pixel size of one generated tile (= paint grid cell)
-        int tileSizePx = 32;
+        /// pixel size of one generated tile (= paint grid cell, not
+        /// necessarily square, e.g. wide PoP-style floor cells)
+        int tileWidthPx = 32;
+        int tileHeightPx = 32;
+        /// visible block-front height in pixels (slab/cube floors and
+        /// blocks need not be full cell height)
+        float frontHeightPx = 16.f;
         /// extrusion depth in pixels along the viewing direction
         float depthPx = 12.f;
         /// extrusion angle in degrees (0 = flat to the right, 90 = up)
@@ -57,26 +71,30 @@ class PerspectiveTileGenerator
 
     /// tileset column indices (see class comment)
     enum Variant {
-        FullCube = 0,
-        FrontTop = 1,
-        FrontSide = 2,
-        FrontOnly = 3,
-        VariantCount = 4
+        Solid = 0,
+        Slab = 1,
+        SlabTop = 2,
+        Cube = 3,
+        TopOnly = 4,
+        SideOnly = 5,
+        SolidSide = 6,
+        VariantCount = 7
     };
 
-    /// extrusion depth split into horizontal/vertical pixel offsets,
-    /// clamped so the front face keeps at least half of the tile
-    static void depthOffsets(const Params& params, int& outOffsetX,
-                             int& outOffsetY);
+    /// extrusion depth split (horizontal/vertical) + front-face height,
+    /// all clamped against the tile size; the front face keeps at least
+    /// a quarter of the tile so the shading stays readable
+    static void geometry(const Params& params, int& outOffsetX,
+                         int& outOffsetY, int& outFrontHeight);
 
-    /// renders one variant tile into a copy of \p tile (tile-sized,
-    /// transparent background); \p offsetX/offsetY from depthOffsets(),
+    /// renders one variant tile into \p tile (w x h px, transparent
+    /// background); \p offsetX/offsetY/frontHeight from geometry(),
     /// \p mirror extrudes up-left instead of up-right
     static void renderTile(sf::Image& tile, const Params& params,
                            int variant, int offsetX, int offsetY,
-                           bool mirror);
+                           int frontHeight, bool mirror);
 
-    /// renders the whole 2x4 tileset image from \p params
+    /// renders the whole 2x7 tileset image from \p params
     static sf::Image renderTileset(const Params& params);
 
     /// renders the tileset image and writes it + its json sidecar into
