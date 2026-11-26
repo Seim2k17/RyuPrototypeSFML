@@ -2627,9 +2627,10 @@ Editor::drawPerspectiveTilesWindow()
 
     ImGui::Spacing();
     ImGui::TextDisabled("kit: topStart, topFull, topEnd | frontStart,");
-    ImGui::TextDisabled("frontFull + mirrored topStart, topEnd, frontStart");
+    ImGui::TextDisabled("frontFull, frontEnd + the mirrored L set");
     ImGui::TextDisabled("R tiles run left->right, L tiles right->left;");
-    ImGui::TextDisabled("a run starts and ends in the SAME diagonal");
+    ImGui::TextDisabled("start caps carry the shadow wedge, end caps");
+    ImGui::TextDisabled("only the dark side strip");
     ImGui::TextDisabled("paint the front band row first (frontStart +");
     ImGui::TextDisabled("frontFull), then the top band row ABOVE it");
     ImGui::TextDisabled("(topStart + topFull + topEnd)");

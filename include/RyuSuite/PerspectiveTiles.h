@@ -11,19 +11,22 @@
  * mirrored tiles for the left direction), so plates close correctly
  * in both directions.
  *
- * Tileset layout (1 row x 8 columns, R = perspective to the right,
+ * Tileset layout (1 row x 10 columns, R = perspective to the right,
  * L = mirrored to the left):
  * - col 0 TopStartR  top band start cap (dark side strip + shadow
  *                   wedge + top surface)
  * - col 1 TopFull    plain full-celled top surface
- * - col 2 TopEndR    top band end cap (same diagonal direction as the
- *                   start: top surface, shadow wedge, side strip)
- * - col 3 FrontStartR front band start cap (side strip, shadow wedge,
- *                   bright front)
- * - col 4 FrontFull  plain full-celled bright front face
- * - col 5 TopStartL  mirrored top start cap
- * - col 6 TopEndL    mirrored top end cap
- * - col 7 FrontStartL mirrored front start cap
+ * - col 2 TopEndR   top band end cap (top surface + side strip, NO
+ *                   shadow wedge)
+ * - col 3 FrontStartR front band start cap (side strip, shadow
+ *                   wedge, bright front)
+ * - col 4 FrontFull plain full-celled bright front face
+ * - col 5 FrontEndR front band end cap (bright front + side strip,
+ *                   NO shadow wedge)
+ * - col 6 TopStartL mirrored top start cap
+ * - col 7 TopEndL   mirrored top end cap (strip only)
+ * - col 8 FrontStartL mirrored front start cap
+ * - col 9 FrontEndL mirrored front end cap (strip only)
  *
  * How to build a plate: paint the front band row with FrontStart +
  * FrontFull tiles, then paint the top band row (one cell ABOVE it)
@@ -79,10 +82,12 @@ class PerspectiveTileGenerator
         TopEndR = 2,
         FrontStartR = 3,
         FrontFull = 4,
-        TopStartL = 5,
-        TopEndL = 6,
-        FrontStartL = 7,
-        VariantCount = 8
+        FrontEndR = 5,
+        TopStartL = 6,
+        TopEndL = 7,
+        FrontStartL = 8,
+        FrontEndL = 9,
+        VariantCount = 10
     };
 
     /// side-strip width (extrusion depth) + shadow-wedge diagonal

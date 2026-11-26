@@ -117,71 +117,54 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
 
     // mirrored (direction left) = the horizontally flipped tiles
     const bool mirror = variant == TopStartL || variant == TopEndL
-        || variant == FrontStartL;
+        || variant == FrontStartL || variant == FrontEndL;
 
-    // cap tiles: which outer edge carries the dark side strip
-    // (start cap of the run) and in which direction the shadow wedge
-    // diagonal runs. The wedge leans the SAME way at the start and
-    // the end of a run: a direction-R run starts AND ends with the
-    // diagonal falling to the right.
     const bool isTop = variant == TopStartR || variant == TopEndR
         || variant == TopFull || variant == TopStartL
         || variant == TopEndL;
-    const bool isCap = variant != TopFull && variant != FrontFull;
-    const bool isEnd = variant == TopEndR || variant == TopEndL;
+    const bool isFull = variant == TopFull || variant == FrontFull;
+    // end caps carry ONLY the dark side strip (no shadow wedge); the
+    // shadow wedge belongs to the start cap
+    const bool isEnd = variant == TopEndR || variant == TopEndL
+        || variant == FrontEndR || variant == FrontEndL;
     const sf::Color faceColor = isTop ? params.topColor
                                       : params.frontColor;
 
-    // whole cell is the face; caps carve their shadow + strip into it
+    // whole cell is the face; caps carve the strip (+ start wedge)
+    // into it
     fillRect(tile, 0, 0, w - 1, h - 1, faceColor);
-    if (not isCap) { return; }
+    if (isFull) { return; }
 
-    // shadow wedge = triangle between the vertical strip edge and the
-    // perspective diagonal; the diagonal leans the run's own way at
-    // the START and the END (starts right -> ends right)
-    const auto mirrorX = [&](float x)
-    { return static_cast<float>(w) - x; };
-    std::vector<sf::Vector2f> wedge;
-    int stripX0 = 0;
-    if (not mirror and not isEnd)
+    // strip side: start cap strips open the run (left edge for
+    // R runs, right edge for the mirrored L runs), end caps close
+    // it (right edge for R runs, left edge for L runs)
+    const int stripX0 = isEnd == mirror ? 0 : w - strip;
+
+    // shadow wedge = triangle between the vertical strip edge and
+    // the perspective diagonal of the START cap
+    if (not isEnd)
     {
-        // R start: strip left, diagonal descends to the right
-        wedge = { { static_cast<float>(strip), 0.f },
-                  { static_cast<float>(strip),
-                    static_cast<float>(h) },
-                  { static_cast<float>(strip + spread),
-                    static_cast<float>(h) } };
+        const auto mirrorX = [&](float x)
+        { return static_cast<float>(w) - x; };
+        std::vector<sf::Vector2f> wedge;
+        if (not mirror)
+        {
+            wedge = { { static_cast<float>(strip), 0.f },
+                      { static_cast<float>(strip),
+                        static_cast<float>(h) },
+                      { static_cast<float>(strip + spread),
+                        static_cast<float>(h) } };
+        }
+        else
+        {
+            wedge = { { mirrorX(static_cast<float>(strip)), 0.f },
+                      { mirrorX(static_cast<float>(strip)),
+                        static_cast<float>(h) },
+                      { mirrorX(static_cast<float>(strip + spread)),
+                        static_cast<float>(h) } };
+        }
+        fillPoly(tile, wedge, params.shadowColor);
     }
-    else if (not mirror and isEnd)
-    {
-        // R end: strip right, diagonal STILL descends to the right
-        wedge = { { static_cast<float>(
-                        std::max(0, w - strip - spread)), 0.f },
-                  { static_cast<float>(w - strip), 0.f },
-                  { static_cast<float>(w - strip),
-                    static_cast<float>(h) } };
-        stripX0 = w - strip;
-    }
-    else if (mirror and not isEnd)
-    {
-        // L start: strip right, diagonal descends to the left
-        wedge = { { mirrorX(static_cast<float>(strip)), 0.f },
-                  { mirrorX(static_cast<float>(strip)),
-                    static_cast<float>(h) },
-                  { mirrorX(static_cast<float>(strip + spread)),
-                    static_cast<float>(h) } };
-        stripX0 = w - strip;
-    }
-    else
-    {
-        // L end: strip left, diagonal STILL descends to the left
-        wedge = { { mirrorX(static_cast<float>(
-                        std::max(0, w - strip - spread))), 0.f },
-                  { static_cast<float>(strip), 0.f },
-                  { static_cast<float>(strip),
-                    static_cast<float>(h) } };
-    }
-    fillPoly(tile, wedge, params.shadowColor);
     fillRect(tile, stripX0, 0, stripX0 + strip - 1, h - 1,
              params.sideColor);
 }
@@ -255,7 +238,7 @@ PerspectiveTileGenerator::generate(const Params& params,
     {
         return false;
     }
-    fmt::print("PerspectiveTiles: generated plate kit '{}' (8 tiles of "
+    fmt::print("PerspectiveTiles: generated plate kit '{}' (10 tiles of "
                "{}x{}, depth {} px at {} deg).\n",
                params.tilesetId, params.tileWidthPx, params.tileHeightPx,
                params.depthPx, params.angleDeg);
