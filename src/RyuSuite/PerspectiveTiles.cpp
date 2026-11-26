@@ -149,23 +149,27 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
 
     if (isFrontStart)
     {
-        // front band start: pure shadow triangle underneath the
-        // TopStart wedge's diagonal (the depth between the top band's
-        // start diagonal and the front face, which begins one
-        // column later)
+        // front band start: the shadow sits DIRECTLY BENEATH the top
+        // face of the TopStart cell - it carries the SAME diagonal
+        // notch (from (0,0) to (spread,h)) as the TopStart face, so
+        // the top surface and its depth shadow continue one another;
+        // the bright front begins in the NEXT column and the area
+        // left of the diagonal stays transparent
         std::vector<sf::Vector2f> shadow;
         if (not mirror)
         {
             shadow = { { 0.f, 0.f },
-                       { 0.f, static_cast<float>(h) },
+                       { static_cast<float>(w), 0.f },
+                       { static_cast<float>(w),
+                         static_cast<float>(h) },
                        { static_cast<float>(spread),
                          static_cast<float>(h) } };
         }
         else
         {
             shadow = { { static_cast<float>(w), 0.f },
-                       { static_cast<float>(w),
-                         static_cast<float>(h) },
+                       { 0.f, 0.f },
+                       { 0.f, static_cast<float>(h) },
                        { mirrorX(static_cast<float>(spread)),
                          static_cast<float>(h) } };
         }
