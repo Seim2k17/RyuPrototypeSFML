@@ -119,11 +119,13 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
 
     // mirrored (direction left) = the horizontally flipped tiles
     const bool mirror = variant == TopStartL || variant == TopEndL
-        || variant == FrontStartL || variant == FrontEndL;
+        || variant == FrontStartL || variant == FrontEndL
+        || variant == TopEndShadedL;
 
     const bool isTop = variant == TopStartR || variant == TopEndR
         || variant == TopFull || variant == TopStartL
-        || variant == TopEndL;
+        || variant == TopEndL || variant == TopEndShadedR
+        || variant == TopEndShadedL;
     const bool isFull = variant == TopFull || variant == FrontFull;
     const bool isEnd = variant == TopEndR || variant == TopEndL
         || variant == FrontEndR || variant == FrontEndL;
@@ -147,46 +149,89 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     // surrounding (the wall behind the start diagonal, the area the
     // top surface recedes behind at the end) is not part of the tile
 
+    const bool isTopEndShaded = variant == TopEndShadedR
+        || variant == TopEndShadedL;
+
     if (isFrontStart)
     {
-        // front band start: the SAME diagonal shape as the TopStart
-        // tile above it - shadow wedge left of the diagonal
-        // ((0,0)->(spread,h)) and the bright front face right of it.
-        // With a full-span diagonal the wedge fills nearly the whole
-        // cell (all-shadow start); with a flatter diagonal (e.g.
-        // corner -> bottom middle) the solid front face takes up the
-        // rest of the cell, so the plate's face starts where the
-        // shadow ends and the next column continues it seamlessly
+        // front band start: CONTINUES the TopStart diagonal, which
+        // enters this cell at (spread, 0) and exits at
+        // (2*spread, h): shadow left of the continued diagonal, solid
+        // front face right of it. With a full-span diagonal the
+        // shadow swallows the cell (all-shadow start); with a flatter
+        // diagonal the solid face takes up the rest of the cell
         std::vector<sf::Vector2f> shadow;
         std::vector<sf::Vector2f> face;
         if (not mirror)
         {
             shadow = { { 0.f, 0.f },
-                       { 0.f, static_cast<float>(h) },
-                       { static_cast<float>(spread),
-                         static_cast<float>(h) } };
-            face = { { 0.f, 0.f },
+                       { static_cast<float>(spread), 0.f },
+                       { static_cast<float>(2 * spread),
+                         static_cast<float>(h) },
+                       { 0.f, static_cast<float>(h) } };
+            face = { { static_cast<float>(spread), 0.f },
                      { static_cast<float>(w), 0.f },
                      { static_cast<float>(w),
                        static_cast<float>(h) },
-                     { static_cast<float>(spread),
+                     { static_cast<float>(2 * spread),
                        static_cast<float>(h) } };
         }
         else
         {
             shadow = { { static_cast<float>(w), 0.f },
-                       { static_cast<float>(w),
+                       { mirrorX(static_cast<float>(spread)), 0.f },
+                       { mirrorX(static_cast<float>(2 * spread)),
                          static_cast<float>(h) },
-                       { mirrorX(static_cast<float>(spread)),
+                       { static_cast<float>(w),
                          static_cast<float>(h) } };
-            face = { { static_cast<float>(w), 0.f },
+            face = { { mirrorX(static_cast<float>(spread)), 0.f },
                      { 0.f, 0.f },
                      { 0.f, static_cast<float>(h) },
-                     { mirrorX(static_cast<float>(spread)),
+                     { mirrorX(static_cast<float>(2 * spread)),
                        static_cast<float>(h) } };
         }
         fillPoly(tile, shadow, params.shadowColor);
         fillPoly(tile, face, faceColor);
+        return;
+    }
+
+    if (isTopEndShaded)
+    {
+        // shaded top band end cap: solid face left of the end
+        // diagonal (from (w-spread, 0) to (w, h)) and SHADOW beyond
+        // it - the receding side stays visible instead of turning
+        // transparent (use the plain TopEnd tiles for the cut)
+        if (not mirror)
+        {
+            std::vector<sf::Vector2f> face
+                = { { 0.f, 0.f },
+                    { static_cast<float>(w - spread), 0.f },
+                    { static_cast<float>(w),
+                      static_cast<float>(h) },
+                    { 0.f, static_cast<float>(h) } };
+            std::vector<sf::Vector2f> shadeOrg
+                = { { static_cast<float>(w - spread), 0.f },
+                    { static_cast<float>(w), 0.f },
+                    { static_cast<float>(w),
+                      static_cast<float>(h) } };
+            fillPoly(tile, shadeOrg, params.shadowColor);
+            fillPoly(tile, face, faceColor);
+        }
+        else
+        {
+            std::vector<sf::Vector2f> face
+                = { { static_cast<float>(w), 0.f },
+                    { mirrorX(static_cast<float>(w - spread)), 0.f },
+                    { 0.f, static_cast<float>(h) },
+                    { static_cast<float>(w),
+                      static_cast<float>(h) } };
+            std::vector<sf::Vector2f> shadeOrg
+                = { { mirrorX(static_cast<float>(w - spread)), 0.f },
+                    { 0.f, 0.f },
+                    { 0.f, static_cast<float>(h) } };
+            fillPoly(tile, shadeOrg, params.shadowColor);
+            fillPoly(tile, face, faceColor);
+        }
         return;
     }
 
@@ -332,7 +377,7 @@ PerspectiveTileGenerator::generate(const Params& params,
     {
         return false;
     }
-    fmt::print("PerspectiveTiles: generated plate kit '{}' (10 tiles of "
+    fmt::print("PerspectiveTiles: generated plate kit '{}' (12 tiles of "
                "{}x{}, depth {} px at {} deg).\n",
                params.tilesetId, params.tileWidthPx, params.tileHeightPx,
                params.depthPx, params.angleDeg);

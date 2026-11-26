@@ -26,7 +26,11 @@
  * - col 6 TopStartL mirrored top start cap
  * - col 7 TopEndL   mirrored top end cap (strip only)
  * - col 8 FrontStartL mirrored front start cap
- * - col 9 FrontEndL mirrored front end cap (strip only)
+ * - col 9 FrontEndL mirrored front end cap
+ * - col 10 TopEndShadedR top band end cap variant: solid face left
+ *                   of the end diagonal, shadow beyond it (the
+ *                   receding side stays visible)
+ * - col 11 TopEndShadedL mirrored shaded top end cap
  *
  * How to build a plate: paint the front band row with FrontStart +
  * FrontFull tiles, then paint the top band row (one cell ABOVE it)
@@ -87,7 +91,9 @@ class PerspectiveTileGenerator
         TopEndL = 7,
         FrontStartL = 8,
         FrontEndL = 9,
-        VariantCount = 10
+        TopEndShadedR = 10,
+        TopEndShadedL = 11,
+        VariantCount = 12
     };
 
     /// side-strip width (extrusion depth) + shadow-wedge diagonal

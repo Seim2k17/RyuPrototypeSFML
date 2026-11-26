@@ -2625,8 +2625,9 @@ Editor::drawPerspectiveTilesWindow()
     }
 
     ImGui::Spacing();
-    ImGui::TextDisabled("kit: topStart, topFull, topEnd | frontStart,");
-    ImGui::TextDisabled("frontFull, frontEnd + the mirrored L set");
+    ImGui::TextDisabled("kit: topStart, topFull, topEnd, topEndShaded |");
+    ImGui::TextDisabled("frontStart, frontFull, frontEnd + the L set");
+    ImGui::TextDisabled("the front start continues the top diagonal");
     ImGui::TextDisabled("R tiles run left->right, L tiles right->left;");
     ImGui::TextDisabled("tile backgrounds are transparent; the top");
     ImGui::TextDisabled("end caps solids fade behind the diagonal");
