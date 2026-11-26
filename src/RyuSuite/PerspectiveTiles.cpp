@@ -149,31 +149,44 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
 
     if (isFrontStart)
     {
-        // front band start: the shadow sits DIRECTLY BENEATH the top
-        // face of the TopStart cell - it carries the SAME diagonal
-        // notch (from (0,0) to (spread,h)) as the TopStart face, so
-        // the top surface and its depth shadow continue one another;
-        // the bright front begins in the NEXT column and the area
-        // left of the diagonal stays transparent
+        // front band start: the SAME diagonal shape as the TopStart
+        // tile above it - shadow wedge left of the diagonal
+        // ((0,0)->(spread,h)) and the bright front face right of it.
+        // With a full-span diagonal the wedge fills nearly the whole
+        // cell (all-shadow start); with a flatter diagonal (e.g.
+        // corner -> bottom middle) the solid front face takes up the
+        // rest of the cell, so the plate's face starts where the
+        // shadow ends and the next column continues it seamlessly
         std::vector<sf::Vector2f> shadow;
+        std::vector<sf::Vector2f> face;
         if (not mirror)
         {
             shadow = { { 0.f, 0.f },
-                       { static_cast<float>(w), 0.f },
-                       { static_cast<float>(w),
-                         static_cast<float>(h) },
+                       { 0.f, static_cast<float>(h) },
                        { static_cast<float>(spread),
                          static_cast<float>(h) } };
+            face = { { 0.f, 0.f },
+                     { static_cast<float>(w), 0.f },
+                     { static_cast<float>(w),
+                       static_cast<float>(h) },
+                     { static_cast<float>(spread),
+                       static_cast<float>(h) } };
         }
         else
         {
             shadow = { { static_cast<float>(w), 0.f },
-                       { 0.f, 0.f },
-                       { 0.f, static_cast<float>(h) },
+                       { static_cast<float>(w),
+                         static_cast<float>(h) },
                        { mirrorX(static_cast<float>(spread)),
                          static_cast<float>(h) } };
+            face = { { static_cast<float>(w), 0.f },
+                     { 0.f, 0.f },
+                     { 0.f, static_cast<float>(h) },
+                     { mirrorX(static_cast<float>(spread)),
+                       static_cast<float>(h) } };
         }
         fillPoly(tile, shadow, params.shadowColor);
+        fillPoly(tile, face, faceColor);
         return;
     }
 
