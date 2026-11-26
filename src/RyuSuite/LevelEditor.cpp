@@ -2630,7 +2630,9 @@ Editor::drawPerspectiveTilesWindow()
     ImGui::TextDisabled("      side only*, solid+side, end same, end cross");
     ImGui::TextDisabled("row 0 extrudes up-right, row 1 up-left");
     ImGui::TextDisabled("*cosmetic overlays: no collision, paint freely");
-    ImGui::TextDisabled("end caps close runs WITH or AGAINST the diagonal");
+    ImGui::TextDisabled("cols 9+10 = two-tile end: 'filled end' then the");
+    ImGui::TextDisabled("'closing diagonal' (same-direction) in the next");
+    ImGui::TextDisabled("cell; cols 7+8 are one-tile end caps");
     ImGui::TextDisabled("the generated tileset is procedural: painted");
     ImGui::TextDisabled("tiles re-skin when the parameters change; use a");
     ImGui::TextDisabled("permanent copy to freeze the current look");

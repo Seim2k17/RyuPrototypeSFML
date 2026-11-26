@@ -232,6 +232,35 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     case EndCross:
         endCap(-dir);
         break;
+    case FilledEnd:
+        // complete side silhouette: dark extrusion area with the top
+        // band drawn on top, bright block front below
+        fillRect(tile, 0, 0, w - 1, frontY0 - 1, params.sideColor);
+        front();
+        top(frontY0);
+        break;
+    case EndClose:
+    {
+        // painted into the cell AFTER the filled end: dark region
+        // under the closing diagonal, leaning the row's perspective
+        // direction (bottom-left corner for row 0, mirrored for row 1)
+        const int reach
+            = offsetY > 0
+                  ? static_cast<int>(std::lround(static_cast<float>(h)
+                                                  * std::abs(dir)
+                                                  / offsetY))
+                  : w;
+        const int edge = std::clamp(reach, 1, 2 * w);
+        const int cornerX = mirror ? w : 0;
+        const int farX = mirror ? w - edge : edge;
+        fillQuad(tile,
+                 { { static_cast<float>(cornerX),
+                     static_cast<float>(h) },
+                   { static_cast<float>(cornerX), 0.f },
+                   { static_cast<float>(farX), 0.f } },
+                 params.sideColor);
+        break;
+    }
     default:
         break;
     }

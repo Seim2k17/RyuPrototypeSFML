@@ -32,6 +32,14 @@
  *            starts left, ends left)
  * - column 8: end cap with the CROSSED diagonal (ends against the
  *            row's perspective direction)
+ * - column 9: filled end - the block continues into this cell with a
+ *            completely filled side silhouette (dark extrusion area,
+ *            top band drawn on top, bright front below)
+ * - column 10: closing diagonal - painted into the cell AFTER the
+ *            filled end: dark region leaning the row's perspective
+ *            diagonal (a run started diagonal-to-the-right ends with
+ *            the diagonal on the LEFT side of this tile, going up-
+ *            right; row 1 mirrored: diagonal on the RIGHT side)
  * - row 0 extrudes up-right, row 1 is the mirrored up-left variant
  *
  * @author: Simon Nguyen
@@ -85,7 +93,9 @@ class PerspectiveTileGenerator
         SolidSide = 6,
         EndSame = 7,
         EndCross = 8,
-        VariantCount = 9
+        FilledEnd = 9,
+        EndClose = 10,
+        VariantCount = 11
     };
 
     /// extrusion depth split (horizontal/vertical) + front-face height,
