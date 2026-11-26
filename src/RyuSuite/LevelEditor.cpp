@@ -1706,7 +1706,6 @@ Editor::saveEditorSettings()
         {"id", mPerspectiveParams.tilesetId},
         {"tileWidth", mPerspectiveParams.tileWidthPx},
         {"tileHeight", mPerspectiveParams.tileHeightPx},
-        {"frontHeight", mPerspectiveParams.frontHeightPx},
         {"depth", mPerspectiveParams.depthPx},
         {"angle", mPerspectiveParams.angleDeg},
         {"autoGenerate", mPerspectiveAutoGenerate},
@@ -1718,7 +1717,11 @@ Editor::saveEditorSettings()
               mPerspectiveParams.topColor.b })},
         {"side", nlohmann::json::array(
             { mPerspectiveParams.sideColor.r, mPerspectiveParams.sideColor.g,
-              mPerspectiveParams.sideColor.b })}};
+              mPerspectiveParams.sideColor.b })},
+        {"shadow", nlohmann::json::array(
+            { mPerspectiveParams.shadowColor.r,
+              mPerspectiveParams.shadowColor.g,
+              mPerspectiveParams.shadowColor.b })}};
     oSet << settings.dump(2) << "\n";
     fmt::print("LevelEditor: saved editor-settings to {}\n",
                mSettingsPath);
@@ -1761,8 +1764,6 @@ Editor::loadEditorSettings()
                 perspective.value("tileWidth", 32), 8, 512);
             mPerspectiveParams.tileHeightPx = std::clamp(
                 perspective.value("tileHeight", 32), 8, 256);
-            mPerspectiveParams.frontHeightPx = std::clamp(
-                perspective.value("frontHeight", 16.f), 1.f, 256.f);
             mPerspectiveParams.depthPx
                 = std::clamp(perspective.value("depth", 12.f), 0.f, 96.f);
             mPerspectiveParams.angleDeg = std::clamp(
@@ -1791,7 +1792,11 @@ Editor::loadEditorSettings()
             mPerspectiveParams.sideColor = loadColor(
                 perspective.contains("side") ? perspective["side"]
                                               : nlohmann::json(),
-                96);
+                70);
+            mPerspectiveParams.shadowColor = loadColor(
+                perspective.contains("shadow") ? perspective["shadow"]
+                                               : nlohmann::json(),
+                30);
         }
         fmt::print("LevelEditor: loaded editor-settings from {}\n",
                    mSettingsPath);
@@ -2514,19 +2519,13 @@ Editor::drawPerspectiveTilesWindow()
             = std::clamp(mPerspectiveParams.tileHeightPx, 8, 256);
         changed = true;
     }
-    if (ImGui::SliderFloat("Block height px",
-                           &mPerspectiveParams.frontHeightPx, 1.f, 128.f,
-                           "%.0f px"))
-    {
-        changed = true;
-    }
     if (ImGui::SliderFloat("Depth px", &mPerspectiveParams.depthPx, 0.f,
                            96.f, "%.0f px"))
     {
         changed = true;
     }
-    if (ImGui::SliderFloat("Angle", &mPerspectiveParams.angleDeg, 0.f,
-                           75.f, "%.0f deg"))
+    if (ImGui::SliderFloat("Angle (diagonal slope)", &mPerspectiveParams.angleDeg, 5.f,
+                           85.f, "%.0f deg"))
     {
         changed = true;
     }
@@ -2544,6 +2543,7 @@ Editor::drawPerspectiveTilesWindow()
     changed |= colorEdit("Front", mPerspectiveParams.frontColor);
     changed |= colorEdit("Top", mPerspectiveParams.topColor);
     changed |= colorEdit("Side", mPerspectiveParams.sideColor);
+    changed |= colorEdit("Shadow", mPerspectiveParams.shadowColor);
 
     if (ImGui::Checkbox("Auto-generate on change", &mPerspectiveAutoGenerate))
     {
@@ -2626,13 +2626,13 @@ Editor::drawPerspectiveTilesWindow()
     }
 
     ImGui::Spacing();
-    ImGui::TextDisabled("cols: solid, slab, slab+top, cube, top only*,");
-    ImGui::TextDisabled("      side only*, solid+side, end same, end cross");
-    ImGui::TextDisabled("row 0 extrudes up-right, row 1 up-left");
-    ImGui::TextDisabled("*cosmetic overlays: no collision, paint freely");
-    ImGui::TextDisabled("cols 9+10 = two-tile end: 'filled end' then the");
-    ImGui::TextDisabled("'closing diagonal' (same-direction) in the next");
-    ImGui::TextDisabled("cell; cols 7+8 are one-tile end caps");
+    ImGui::TextDisabled("kit: topStart, topFull, topEnd | frontStart,");
+    ImGui::TextDisabled("frontFull + mirrored topStart, topEnd, frontStart");
+    ImGui::TextDisabled("R tiles run left->right, L tiles right->left;");
+    ImGui::TextDisabled("a run starts and ends in the SAME diagonal");
+    ImGui::TextDisabled("paint the front band row first (frontStart +");
+    ImGui::TextDisabled("frontFull), then the top band row ABOVE it");
+    ImGui::TextDisabled("(topStart + topFull + topEnd)");
     ImGui::TextDisabled("the generated tileset is procedural: painted");
     ImGui::TextDisabled("tiles re-skin when the parameters change; use a");
     ImGui::TextDisabled("permanent copy to freeze the current look");
