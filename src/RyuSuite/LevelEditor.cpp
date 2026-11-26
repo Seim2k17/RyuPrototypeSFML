@@ -1706,7 +1706,6 @@ Editor::saveEditorSettings()
         {"id", mPerspectiveParams.tilesetId},
         {"tileWidth", mPerspectiveParams.tileWidthPx},
         {"tileHeight", mPerspectiveParams.tileHeightPx},
-        {"thickness", mPerspectiveParams.thicknessPx},
         {"angle", mPerspectiveParams.angleDeg},
         {"autoGenerate", mPerspectiveAutoGenerate},
         {"top", nlohmann::json::array(
@@ -1761,8 +1760,6 @@ Editor::loadEditorSettings()
                 perspective.value("tileWidth", 96), 8, 512);
             mPerspectiveParams.tileHeightPx = std::clamp(
                 perspective.value("tileHeight", 32), 8, 512);
-            mPerspectiveParams.thicknessPx = std::clamp(
-                perspective.value("thickness", 12.f), 1.f, 511.f);
             mPerspectiveParams.angleDeg = std::clamp(
                 perspective.value("angle", 45.f), 5.f, 85.f);
             mPerspectiveAutoGenerate
@@ -2484,10 +2481,11 @@ Editor::drawPerspectiveTilesWindow()
         return;
     }
     ImGui::TextWrapped(
-        "Blockout tileset with cabinet-projection cube tiles: solid "
-        "colours, bright front face, shaded top + side. It is written to "
-        "assets/scenes/tilesets/ and registered like any tileset - paint "
-        "it with the tile tools (variants via the texture picker).");
+        "Perspective plate kit: a plate is TWO grid rows - the light "
+        "top band (cols 0/1/2, 5) and the front band below (cols 3/4) "
+        "whose row height is the plate thickness. Cols 6-8 are the "
+        "flipped variants for the other direction. Written to "
+        "assets/scenes/tilesets/ - paint it with the tile tools.");
     ImGui::Spacing();
 
     bool changed = false;
@@ -2510,14 +2508,6 @@ Editor::drawPerspectiveTilesWindow()
     {
         mPerspectiveParams.tileHeightPx
             = std::clamp(mPerspectiveParams.tileHeightPx, 8, 256);
-        changed = true;
-    }
-    if (ImGui::SliderFloat("Plate thickness px",
-                           &mPerspectiveParams.thicknessPx, 1.f,
-                           static_cast<float>(
-                               std::max(2, mPerspectiveParams.tileHeightPx - 1)),
-                           "%.0f px"))
-    {
         changed = true;
     }
     if (ImGui::SliderFloat("Angle (diagonal slope)", &mPerspectiveParams.angleDeg, 5.f,
@@ -2621,12 +2611,12 @@ Editor::drawPerspectiveTilesWindow()
     }
 
     ImGui::Spacing();
-    ImGui::TextDisabled("4-tile plate kit (one row of cells):");
-    ImGui::TextDisabled("col0 leftEnd, col1 top, col2 front, col3 rightEnd");
-    ImGui::TextDisabled("(perspective RIGHT) + col4 plate (top+front in");
-    ImGui::TextDisabled("one cell), col5/6 the mirrored ends for the");
-    ImGui::TextDisabled("perspective LEFT; the end divides follow the");
-    ImGui::TextDisabled("angle and the plate thickness params");
+    ImGui::TextDisabled("9-tile plate kit (1x9): top band = cols");
+    ImGui::TextDisabled("0 leftEndShadow, 1 topFull, 2 topEnd,");
+    ImGui::TextDisabled("5 leftEndFront; front band = cols 3 frontFull,");
+    ImGui::TextDisabled("4 frontEnd; cols 6/7/8 = flipped 0/2/4.");
+    ImGui::TextDisabled("Plate: top row [0][1]..[2], front row [3]..[4]");
+    ImGui::TextDisabled("in the same columns (diagonal per the angle).");
     if (not mPerspectiveSnapshotId.empty())
     {
         ImGui::TextDisabled("last snapshot: %s",

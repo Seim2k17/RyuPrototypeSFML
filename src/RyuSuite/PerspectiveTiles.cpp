@@ -90,15 +90,12 @@ PerspectiveTileGenerator::computeGeometry(const Params& params)
     Geometry g;
     g.width = std::max(4, params.tileWidthPx);
     g.height = std::max(4, params.tileHeightPx);
-    g.thickness = std::clamp(
-        static_cast<int>(std::lround(params.thicknessPx)), 1, g.height - 2);
-    g.topEdge = g.height - g.thickness;
     const float rad = std::clamp(params.angleDeg, 5.f, 85.f)
         * 3.14159265358979f / 180.f;
     g.shear = std::clamp(
         static_cast<int>(std::lround(
             static_cast<float>(g.height) / std::tan(rad))),
-        0, g.width - 2);
+        1, g.width - 2);
     return g;
 }
 
@@ -109,78 +106,65 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     const Geometry g = computeGeometry(params);
     const int w = g.width;
     const int h = g.height;
-    const int tf = g.topEdge;
-    const int sh = g.shear;
+    const int s = g.shear;
     const auto fx = [&](float x) { return static_cast<float>(x); };
 
-    // the mirrored (perspective LEFT) tiles are the horizontal flips
-    const bool mirror = variant == LeftEndL || variant == RightEndL;
+    // variants 6/7/8 are the horizontal flips of 0/2/4
+    const bool mirror = variant == TopLeftEndShadowM
+        or variant == TopEndM or variant == FrontEndM;
+    const int base = mirror ? variant - 6 : variant;
 
-    switch (variant)
+    // perspective diagonal across the cell, rising bottom-left ->
+    // top-right from (0,h) to (s,0); flipped for the mirrored variants
+    const auto diag = [&](float x, float y)
     {
-    case Top:
-        // Tile 2: the fully filled light top part of the plate
-        fillRect(tile, 0, 0, w - 1, tf - 1, params.topColor);
+        return sf::Vector2f{ mirror ? fx(w - 1 - x) : x, y };
+    };
+
+    // end triangle: the part left of the diagonal
+    // {(0,0),(s,0),(0,h)} (mirrored automatically)
+    const std::vector<sf::Vector2f> endTriangle = {
+        diag(0.f, 0.f), diag(fx(s), 0.f), diag(0.f, fx(h))
+    };
+    // the rest of the cell right of the diagonal
+    const std::vector<sf::Vector2f> rest = {
+        diag(fx(s), 0.f), diag(fx(w), 0.f), diag(fx(w), fx(h)),
+        diag(0.f, fx(h))
+    };
+
+    switch (base)
+    {
+    case TopLeftEndShadow:
+        // top band start cell: shadow triangle left of the divide,
+        // light top right of it
+        fillPoly(tile, endTriangle, params.shadowColor);
+        fillPoly(tile, rest, params.topColor);
         break;
-    case Front:
-        // Tile 3: the visible front part (defines the thickness)
-        fillRect(tile, 0, tf, w - 1, h - 1, params.frontColor);
+    case TopFull:
+        fillRect(tile, 0, 0, w - 1, h - 1, params.topColor);
         break;
-    case Plate:
-        // grid extra: top + front in one cell (interior)
-        fillRect(tile, 0, 0, w - 1, tf - 1, params.topColor);
-        fillRect(tile, 0, tf, w - 1, h - 1, params.frontColor);
+    case TopEnd:
+        // top band end cell: the top recedes first - light triangle
+        // left of the end diagonal, transparent beyond
+        fillPoly(tile, endTriangle, params.topColor);
         break;
-    case LeftEndR:
-        // Tile 1, perspective RIGHT: the front's end piece protrudes
-        // at the left => front colour below, transparent notch above
-        // the divide ((0,0) -> (shear, topEdge))
-        fillRect(tile, 0, tf, w - 1, h - 1, params.frontColor);
-        fillPoly(tile,
-                 { { 0.f, 0.f },
-                   { fx(w), 0.f },
-                   { fx(w), fx(tf) },
-                   { fx(sh), fx(tf) } },
-                 params.topColor);
+    case FrontFull:
+        fillRect(tile, 0, 0, w - 1, h - 1, params.frontColor);
         break;
-    case RightEndR:
-        // Tile 4, perspective RIGHT: the top overhangs => its shadow
-        // falls on the front part: shadow triangle between
-        // (w, topEdge) -> (w - shear, h) and the right cell edge
-        fillRect(tile, 0, 0, w - 1, tf - 1, params.topColor);
-        fillRect(tile, 0, tf, w - 1, h - 1, params.frontColor);
-        fillPoly(tile,
-                 { { fx(w), fx(tf) },
-                   { fx(w), fx(h) },
-                   { fx(w - sh), fx(h) } },
-                 params.shadowColor);
+    case FrontEnd:
+        // front band end cell: front triangle left of the end
+        // diagonal (the front sticks out past the top's end)
+        fillPoly(tile, endTriangle, params.frontColor);
         break;
-    case LeftEndL:
-        // Tile 1, perspective LEFT: mirror of RightEndR (shadow on
-        // the front part at the left)
-        fillRect(tile, 0, 0, w - 1, tf - 1, params.topColor);
-        fillRect(tile, 0, tf, w - 1, h - 1, params.frontColor);
-        fillPoly(tile,
-                 { { 0.f, fx(tf) },
-                   { 0.f, fx(h) },
-                   { fx(sh), fx(h) } },
-                 params.shadowColor);
-        break;
-    case RightEndL:
-        // Tile 4, perspective LEFT: mirror of LeftEndR (protruding
-        // front end piece at the right + transparent notch)
-        fillRect(tile, 0, tf, w - 1, h - 1, params.frontColor);
-        fillPoly(tile,
-                 { { fx(w), 0.f },
-                   { 0.f, 0.f },
-                   { 0.f, fx(tf) },
-                   { fx(w - sh), fx(tf) } },
-                 params.topColor);
+    case TopLeftEndFront:
+        // top band start cell, flipped lighting: the triangle left
+        // of the divide shows the front's end piece (front colour)
+        fillPoly(tile, endTriangle, params.frontColor);
+        fillPoly(tile, rest, params.topColor);
         break;
     default:
         break;
     }
-    (void)mirror;
 }
 
 sf::Image
@@ -250,10 +234,10 @@ PerspectiveTileGenerator::generate(const Params& params,
     {
         return false;
     }
-    fmt::print("PerspectiveTiles: generated plate kit '{}' (7 tiles of "
-               "{}x{}, thickness {} px, angle {} deg).\n",
+    fmt::print("PerspectiveTiles: generated plate kit '{}' (9 tiles of "
+               "{}x{}, angle {} deg).\n",
                params.tilesetId, params.tileWidthPx, params.tileHeightPx,
-               params.thicknessPx, params.angleDeg);
+               params.angleDeg);
     return true;
 }
 

@@ -1,34 +1,31 @@
 /**
  * Procedural perspective plate kit for the level editor (F3).
  *
- * Builds Prince-of-Persia-style platforms out of ONE row of tile
- * cells. The plate is a slab seen slightly from above/behind, sheared
- * horizontally (the perspective): the light TOP part recedes and the
- * darker FRONT part (which defines the plate thickness) stays at the
- * front. The ends carry a diagonal divide whose slope depends on the
- * perspective angle AND the plate thickness; depending on the
- * perspective direction the divide area is transparent (the top ends
- * before the front => the front's end piece protrudes) or shaded
- * (the top overhangs the front => its shadow).
+ * Implements the annotated reference drawing: a Prince-of-Persia
+ * plate occupies TWO grid rows - the light TOP band and the FRONT
+ * band below (its height = the plate thickness). The plate's left
+ * edge is a straight vertical line on a grid line; its ends are cut
+ * by perspective diagonals rising bottom-left -> top-right whose
+ * slope is the perspective angle (shear = height / tan(angle)).
  *
- * Kit layout (1 row x 7 columns, cell = tile size):
- * - col 0 LeftEndR  Tile 1, perspective sheared RIGHT: the front's
- *                   end piece protrudes at the left (front colour),
- *                   transparent notch above the divide
- * - col 1 Top       Tile 2: fully filled light top part of the plate
- * - col 2 Front     Tile 3: the visible front part (3rd colour); its
- *                   height param = the plate THICKNESS
- * - col 3 RightEndR Tile 4, perspective sheared RIGHT: the top
- *                   overhangs => shadow on the front part
- * - col 4 Plate     grid extra: top + front combined, to paint whole
- *                   interior cells with ONE brush stroke
- * - col 5 LeftEndL  Tile 1, perspective sheared LEFT (mirror of
- *                   RightEndR): shadow on the front part at the left
- * - col 6 RightEndL Tile 4, perspective sheared LEFT (mirror of
- *                   LeftEndR): protruding front end piece at the right
+ * Kit layout (1 row x 9 columns, cell = tile size):
+ * - col 0 TopLeftEndShadow: top band start cell: light top right of
+ *           the shadow divide diagonal, the top-left triangle left
+ *           of it in shadow colour
+ * - col 1 TopFull: fully filled light top band cell
+ * - col 2 TopEnd: top band end cell: light triangle left of the end
+ *           diagonal, transparent beyond (the top recedes first)
+ * - col 3 FrontFull: fully filled front band cell
+ * - col 4 FrontEnd: front band end cell: front triangle left of the
+ *           end diagonal (the front sticks out past the top's end)
+ * - col 5 TopLeftEndFront: like col 0 but the triangle left of the
+ *           divide shows the front's END PIECE (front colour)
+ * - col 6/7/8: horizontally mirrored 0/2/4 for the flipped
+ *           perspective direction
  *
- * Parameters: tile size, plate thickness (front part px), perspective
- * angle (diagonal slope), colours (top light, front, shadow).
+ * Plate assembly (perspective as drawn):
+ *   top row:   [0][1][1]...[2]
+ *   front row: [3][3][3]...[4]   (same columns)
  *
  * @author: Simon Nguyen
  * @date: 04/25/2025
@@ -51,17 +48,15 @@ class PerspectiveTileGenerator
   public:
     struct Params
     {
-        /// pixel size of one tile (= paint grid cell)
+        /// pixel size of one grid cell (= both bands' row height; the
+        /// front band's height is the plate THICKNESS)
         int tileWidthPx = 96;
         int tileHeightPx = 32;
-        /// plate thickness in px = the height of the visible front
-        /// part (Tile 3); the top part fills the rest of the cell
-        float thicknessPx = 12.f;
-        /// perspective angle in degrees (5..85): slope of the end
-        /// divides; also controls how much of the protruding/shadow
-        /// area the end tiles show
-        float angleDeg = 45.f;
-        /// colours: top light (Tile 2), front (Tile 3), shadow
+        /// perspective angle in degrees (5..85): the end/shadow
+        /// diagonals rise bottom-left -> top-right with
+        /// shear = cell height / tan(angle)
+        float angleDeg = 36.f;
+        /// colours: top surface (light), front part, shadow
         sf::Color topColor{ 132, 149, 149 };
         sf::Color frontColor{ 89, 109, 115 };
         sf::Color shadowColor{ 8, 53, 66 };
@@ -71,44 +66,40 @@ class PerspectiveTileGenerator
 
     /// tileset column indices (see class comment)
     enum Variant {
-        LeftEndR = 0,
-        Top = 1,
-        Front = 2,
-        RightEndR = 3,
-        Plate = 4,
-        LeftEndL = 5,
-        RightEndL = 6,
-        VariantCount = 7
+        TopLeftEndShadow = 0,
+        TopFull = 1,
+        TopEnd = 2,
+        FrontFull = 3,
+        FrontEnd = 4,
+        TopLeftEndFront = 5,
+        TopLeftEndShadowM = 6,
+        TopEndM = 7,
+        FrontEndM = 8,
+        VariantCount = 9
     };
 
-    /// geometry values of one parameter set: cell size, front part
-    /// height (thickness) and the diagonal run of the perspective
-    /// shear across the cell height (all clamped to the cell)
+    /// geometry of one parameter set: cell size + diagonal shear
     struct Geometry
     {
         int width = 0;
         int height = 0;
-        /// lower edge of the top part = height - thickness
-        int topEdge = 0;
-        /// height of the front part (the plate thickness)
-        int thickness = 0;
-        /// horizontal run of the perspective diagonal across the cell
+        /// horizontal run of the perspective diagonals across one
+        /// cell height (clamped to the cell width)
         int shear = 0;
     };
 
     static Geometry computeGeometry(const Params& params);
 
-    /// renders one variant tile into \\p tile (transparent background)
+    /// renders one variant tile into \p tile (transparent background)
     static void renderTile(sf::Image& tile, const Params& params,
                            int variant);
 
-    /// renders the whole 1x7 kit image from \\p params
+    /// renders the whole 1x9 kit image from \p params
     static sf::Image renderTileset(const Params& params);
 
     /// renders the kit and writes it + its json sidecar into
     /// assets/scenes/tilesets/<tilesetId>.{png,json}, then registers
-    /// or refreshes the tileset in \\p registry; false when writing
-    /// or loading the png fails
+    /// or refreshes the tileset in \p registry
     static bool generate(const Params& params, SceneTextureRegistry& registry);
 };
 
