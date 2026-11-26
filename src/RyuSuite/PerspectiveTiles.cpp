@@ -101,8 +101,10 @@ PerspectiveTileGenerator::geometry(const Params& params,
     // the shadow wedge diagonal spans the full cell height with the
     // extrusion slope: cot(angle) horizontally per cell height
     const float spread = static_cast<float>(h) / std::tan(rad);
+    // the wedge must end inside its start cell so runs assemble
+    // seamlessly whatever the parameter combination
     outWedgeSpread = std::clamp(static_cast<int>(std::lround(spread)),
-                                1, 4 * w);
+                                1, std::max(1, w - outStripWidth));
 }
 
 void
@@ -135,6 +137,40 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     fillRect(tile, 0, 0, w - 1, h - 1, faceColor);
     if (isFull) { return; }
 
+    const bool isFrontStart = variant == FrontStartR
+        || variant == FrontStartL;
+    const auto mirrorX = [&](float x)
+    { return static_cast<float>(w) - x; };
+
+    if (isFrontStart)
+    {
+        // front band start: a FULL shadow cell - the depth between the
+        // top band's start diagonal and the front face, which begins
+        // in the NEXT column. The wall/side fills the area left of the
+        // TOP BAND'S start diagonal as it continues down through this
+        // cell (aligned with the TopStart wedge: strip -> strip+spread)
+        fillRect(tile, 0, 0, w - 1, h - 1, params.shadowColor);
+        const float d0 = static_cast<float>(strip);
+        const float d1 = static_cast<float>(strip + spread);
+        std::vector<sf::Vector2f> wall;
+        if (not mirror)
+        {
+            // trapezoid between the cell's left edge and the
+            // descending diagonal
+            wall = { { 0.f, 0.f }, { d0, 0.f },
+                     { d1, static_cast<float>(h) },
+                     { 0.f, static_cast<float>(h) } };
+        }
+        else
+        {
+            wall = { { mirrorX(0.f), 0.f }, { mirrorX(d0), 0.f },
+                     { mirrorX(d1), static_cast<float>(h) },
+                     { mirrorX(0.f), static_cast<float>(h) } };
+        }
+        fillPoly(tile, wall, params.sideColor);
+        return;
+    }
+
     // strip side: start cap strips open the run (left edge for
     // R runs, right edge for the mirrored L runs), end caps close
     // it (right edge for R runs, left edge for L runs)
@@ -144,8 +180,6 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     // the perspective diagonal of the START cap
     if (not isEnd)
     {
-        const auto mirrorX = [&](float x)
-        { return static_cast<float>(w) - x; };
         std::vector<sf::Vector2f> wedge;
         if (not mirror)
         {

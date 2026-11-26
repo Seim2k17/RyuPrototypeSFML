@@ -2631,9 +2631,11 @@ Editor::drawPerspectiveTilesWindow()
     ImGui::TextDisabled("R tiles run left->right, L tiles right->left;");
     ImGui::TextDisabled("start caps carry the shadow wedge, end caps");
     ImGui::TextDisabled("only the dark side strip");
-    ImGui::TextDisabled("paint the front band row first (frontStart +");
-    ImGui::TextDisabled("frontFull), then the top band row ABOVE it");
-    ImGui::TextDisabled("(topStart + topFull + topEnd)");
+    ImGui::TextDisabled("paint BOTH rows in the SAME columns: topStart");
+    ImGui::TextDisabled("above frontStart, topFull above frontFull ...");
+    ImGui::TextDisabled("the front start cell is pure shadow: the bright");
+    ImGui::TextDisabled("front begins in the NEXT column (reference look)");
+    ImGui::TextDisabled("wedge spread is clamped to fit the start cell");
     ImGui::TextDisabled("the generated tileset is procedural: painted");
     ImGui::TextDisabled("tiles re-skin when the parameters change; use a");
     ImGui::TextDisabled("permanent copy to freeze the current look");
