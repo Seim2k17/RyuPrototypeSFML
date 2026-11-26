@@ -22,6 +22,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <optional>
 #include <deque>
 #include <fstream>
@@ -2559,6 +2560,41 @@ Editor::drawPerspectiveTilesWindow()
         generatePerspectiveTileset();
     }
 
+    ImGui::Spacing();
+    if (ImGui::Button("Save permanent copy of this tileset",
+                      ImVec2(-FLT_MIN, 0.f)))
+    {
+        // the working tileset is procedural: painted tiles that
+        // reference it re-skin whenever the parameters change. A
+        // snapshot freezes the current look under a NEW id in
+        // assets/scenes/tilesets/ - painted tiles that reference the
+        // snapshot never change again
+        auto& registry = mWorld->getTextureRegistry();
+        int n = 1;
+        std::string copyId;
+        do
+        {
+            copyId = fmt::format("{}_{:03d}",
+                                 mPerspectiveParams.tilesetId, n++);
+        } while (registry.tileset(copyId) != nullptr
+                 or std::filesystem::exists(fmt::format(
+                     "assets/scenes/tilesets/{}.png", copyId)));
+        auto copy = mPerspectiveParams;
+        copy.tilesetId = copyId;
+        if (RyuSuite::PerspectiveTileGenerator::generate(copy, registry))
+        {
+            mPerspectiveSnapshotId = copyId;
+            // continue painting with the frozen copy
+            mEditTextureId = copyId;
+            mEditTileCol = 0;
+            mEditTileRow = 0;
+            if (tileToolActive()) { syncTileGridToBrush(); }
+            fmt::print("LevelEditor: perspective tileset snapshot '{}' "
+                       "saved.\n",
+                       copyId);
+        }
+    }
+
     // live preview of the generated tileset, scaled up (blockout tiles
     // are small); clickable to pick the full-cube tile as the brush
     if (mWorld != nullptr)
@@ -2590,11 +2626,19 @@ Editor::drawPerspectiveTilesWindow()
     }
 
     ImGui::Spacing();
-    ImGui::TextDisabled("cols: solid, slab, slab+top, cube,");
-    ImGui::TextDisabled("      top only*, side only*, solid+side");
+    ImGui::TextDisabled("cols: solid, slab, slab+top, cube, top only*,");
+    ImGui::TextDisabled("      side only*, solid+side, end same, end cross");
     ImGui::TextDisabled("row 0 extrudes up-right, row 1 up-left");
     ImGui::TextDisabled("*cosmetic overlays: no collision, paint freely");
-    ImGui::TextDisabled("the front faces connect side by side like 2D");
+    ImGui::TextDisabled("end caps close runs WITH or AGAINST the diagonal");
+    ImGui::TextDisabled("the generated tileset is procedural: painted");
+    ImGui::TextDisabled("tiles re-skin when the parameters change; use a");
+    ImGui::TextDisabled("permanent copy to freeze the current look");
+    if (not mPerspectiveSnapshotId.empty())
+    {
+        ImGui::TextDisabled("last snapshot: %s",
+                            mPerspectiveSnapshotId.c_str());
+    }
 
     ImGui::End();
 }

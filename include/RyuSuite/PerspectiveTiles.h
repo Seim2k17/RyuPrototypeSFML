@@ -27,6 +27,11 @@
  * - column 4: top band only - cosmetic depth overlay, no collision
  * - column 5: side shade only - cosmetic side overlay, no collision
  * - column 6: solid + side shade - bright fill with a dark edge strip
+ * - column 7: end cap, diagonal CONTINUES the row's perspective
+ *            direction (row 0 = starts right, ends right; row 1 =
+ *            starts left, ends left)
+ * - column 8: end cap with the CROSSED diagonal (ends against the
+ *            row's perspective direction)
  * - row 0 extrudes up-right, row 1 is the mirrored up-left variant
  *
  * @author: Simon Nguyen
@@ -78,7 +83,9 @@ class PerspectiveTileGenerator
         TopOnly = 4,
         SideOnly = 5,
         SolidSide = 6,
-        VariantCount = 7
+        EndSame = 7,
+        EndCross = 8,
+        VariantCount = 9
     };
 
     /// extrusion depth split (horizontal/vertical) + front-face height,

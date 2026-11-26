@@ -173,6 +173,26 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
                  params.sideColor);
     };
 
+    // end cap: a solid block front with the side face drawn as one
+    // parallelogram leaning \p sweep way, so a run started diagonal
+    // can END in the same (EndSame) or the opposite (EndCross)
+    // direction
+    const auto endCap = [&](int sweep)
+    {
+        front();
+        const int topY = std::max(0, frontY0 - offsetY);
+        const int x0 = std::clamp(sideX0, 0, w);
+        const int x1 = std::clamp(sideX1, 0, w);
+        fillQuad(tile,
+                 { { static_cast<float>(x0), static_cast<float>(h) },
+                   { static_cast<float>(x1), static_cast<float>(h) },
+                   { static_cast<float>(x1 + sweep),
+                     static_cast<float>(topY) },
+                   { static_cast<float>(x0 + sweep),
+                     static_cast<float>(topY) } },
+                 params.sideColor);
+    };
+
     switch (variant)
     {
     case Solid:
@@ -205,6 +225,12 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
         // bright fill with a dark edge stripe (wall-run ends)
         fillRect(tile, 0, 0, w - 1, h - 1, params.frontColor);
         side(0);
+        break;
+    case EndSame:
+        endCap(dir);
+        break;
+    case EndCross:
+        endCap(-dir);
         break;
     default:
         break;

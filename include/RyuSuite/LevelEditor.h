@@ -210,6 +210,8 @@ class Editor
     bool mShowPerspectiveTiles{false};
     bool mPerspectiveAutoGenerate{false};
     RyuSuite::PerspectiveTileGenerator::Params mPerspectiveParams;
+    /// id of the last saved permanent snapshot (frozen tileset copy)
+    std::string mPerspectiveSnapshotId;
 
     /// optional persistence hook (see setLayoutSaveHook)
     std::function<void()> mLayoutSaveHook;
