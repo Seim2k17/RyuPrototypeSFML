@@ -2542,7 +2542,6 @@ Editor::drawPerspectiveTilesWindow()
     };
     changed |= colorEdit("Front", mPerspectiveParams.frontColor);
     changed |= colorEdit("Top", mPerspectiveParams.topColor);
-    changed |= colorEdit("Side", mPerspectiveParams.sideColor);
     changed |= colorEdit("Shadow", mPerspectiveParams.shadowColor);
 
     if (ImGui::Checkbox("Auto-generate on change", &mPerspectiveAutoGenerate))
@@ -2629,8 +2628,8 @@ Editor::drawPerspectiveTilesWindow()
     ImGui::TextDisabled("kit: topStart, topFull, topEnd | frontStart,");
     ImGui::TextDisabled("frontFull, frontEnd + the mirrored L set");
     ImGui::TextDisabled("R tiles run left->right, L tiles right->left;");
-    ImGui::TextDisabled("start caps carry the shadow wedge, end caps");
-    ImGui::TextDisabled("only the dark side strip");
+    ImGui::TextDisabled("tile backgrounds are transparent; the top");
+    ImGui::TextDisabled("end caps solids fade behind the diagonal");
     ImGui::TextDisabled("paint BOTH rows in the SAME columns: topStart");
     ImGui::TextDisabled("above frontStart, topFull above frontFull ...");
     ImGui::TextDisabled("the front start cell is pure shadow: the bright");

@@ -125,82 +125,125 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
         || variant == TopFull || variant == TopStartL
         || variant == TopEndL;
     const bool isFull = variant == TopFull || variant == FrontFull;
-    // end caps carry ONLY the dark side strip (no shadow wedge); the
-    // shadow wedge belongs to the start cap
     const bool isEnd = variant == TopEndR || variant == TopEndL
         || variant == FrontEndR || variant == FrontEndL;
     const sf::Color faceColor = isTop ? params.topColor
                                       : params.frontColor;
 
-    // whole cell is the face; caps carve the strip (+ start wedge)
-    // into it
-    fillRect(tile, 0, 0, w - 1, h - 1, faceColor);
-    if (isFull) { return; }
+    // only the FULL tiles fill the whole cell with the face colour;
+    // start/end caps keep their surroundings TRANSPARENT
+    if (isFull)
+    {
+        fillRect(tile, 0, 0, w - 1, h - 1, faceColor);
+        return;
+    }
 
     const bool isFrontStart = variant == FrontStartR
         || variant == FrontStartL;
     const auto mirrorX = [&](float x)
     { return static_cast<float>(w) - x; };
 
+    // the background of every tile is TRANSPARENT: the plate's
+    // surrounding (the wall behind the start diagonal, the area the
+    // top surface recedes behind at the end) is not part of the tile
+
     if (isFrontStart)
     {
-        // front band start: a FULL shadow cell - the depth between the
-        // top band's start diagonal and the front face, which begins
-        // in the NEXT column. The wall/side fills the area left of the
-        // TOP BAND'S start diagonal as it continues down through this
-        // cell (aligned with the TopStart wedge: strip -> strip+spread)
-        fillRect(tile, 0, 0, w - 1, h - 1, params.shadowColor);
-        const float d0 = static_cast<float>(strip);
-        const float d1 = static_cast<float>(strip + spread);
-        std::vector<sf::Vector2f> wall;
+        // front band start: pure shadow triangle underneath the
+        // TopStart wedge's diagonal (the depth between the top band's
+        // start diagonal and the front face, which begins one
+        // column later)
+        std::vector<sf::Vector2f> shadow;
         if (not mirror)
         {
-            // trapezoid between the cell's left edge and the
-            // descending diagonal
-            wall = { { 0.f, 0.f }, { d0, 0.f },
-                     { d1, static_cast<float>(h) },
-                     { 0.f, static_cast<float>(h) } };
+            shadow = { { 0.f, 0.f },
+                       { 0.f, static_cast<float>(h) },
+                       { static_cast<float>(spread),
+                         static_cast<float>(h) } };
         }
         else
         {
-            wall = { { mirrorX(0.f), 0.f }, { mirrorX(d0), 0.f },
-                     { mirrorX(d1), static_cast<float>(h) },
-                     { mirrorX(0.f), static_cast<float>(h) } };
+            shadow = { { static_cast<float>(w), 0.f },
+                       { static_cast<float>(w),
+                         static_cast<float>(h) },
+                       { mirrorX(static_cast<float>(spread)),
+                         static_cast<float>(h) } };
         }
-        fillPoly(tile, wall, params.sideColor);
+        fillPoly(tile, shadow, params.shadowColor);
         return;
     }
 
-    // strip side: start cap strips open the run (left edge for
-    // R runs, right edge for the mirrored L runs), end caps close
-    // it (right edge for R runs, left edge for L runs)
-    const int stripX0 = isEnd == mirror ? 0 : w - strip;
-
-    // shadow wedge = triangle between the vertical strip edge and
-    // the perspective diagonal of the START cap
-    if (not isEnd)
+    if (isEnd)
     {
-        std::vector<sf::Vector2f> wedge;
-        if (not mirror)
+        // END caps
+        if (isTop)
         {
-            wedge = { { static_cast<float>(strip), 0.f },
-                      { static_cast<float>(strip),
-                        static_cast<float>(h) },
-                      { static_cast<float>(strip + spread),
-                        static_cast<float>(h) } };
+            // top band ending: the surface recedes behind the SAME
+            // perspective diagonal - solid face left of it, fully
+            // transparent beyond (the side is not visible at all
+            // from the viewing angle)
+            std::vector<sf::Vector2f> face;
+            if (not mirror)
+            {
+                face = { { 0.f, 0.f },
+                         { static_cast<float>(w - spread), 0.f },
+                         { static_cast<float>(w),
+                           static_cast<float>(h) },
+                         { 0.f, static_cast<float>(h) } };
+            }
+            else
+            {
+                face = { { static_cast<float>(w), 0.f },
+                         { mirrorX(static_cast<float>(w - spread)), 0.f },
+                         { 0.f, static_cast<float>(h) },
+                         { static_cast<float>(w),
+                           static_cast<float>(h) } };
+            }
+            fillPoly(tile, face, faceColor);
         }
         else
         {
-            wedge = { { mirrorX(static_cast<float>(strip)), 0.f },
-                      { mirrorX(static_cast<float>(strip)),
-                        static_cast<float>(h) },
-                      { mirrorX(static_cast<float>(strip + spread)),
-                        static_cast<float>(h) } };
+            // front band ending: plain bright face, flushed to the
+            // run's end (the plate's right side is background)
+            fillRect(tile, 0, 0, w - 1, h - 1, faceColor);
         }
-        fillPoly(tile, wedge, params.shadowColor);
+        return;
     }
-    fillRect(tile, stripX0, 0, stripX0 + strip - 1, h - 1,
-             params.sideColor);
+
+    // START caps: face fill right of the perspective diagonal + the
+    // shadow wedge carved from the run's start corner
+    std::vector<sf::Vector2f> shadow;
+    std::vector<sf::Vector2f> face;
+    if (not mirror)
+    {
+        // R: face = right of the diagonal from (0,0) to (spread,h)
+        face = { { 0.f, 0.f },
+                 { static_cast<float>(w), 0.f },
+                 { static_cast<float>(w),
+                   static_cast<float>(h) },
+                 { static_cast<float>(spread),
+                   static_cast<float>(h) } };
+        shadow = { { 0.f, 0.f },
+                   { 0.f, static_cast<float>(h) },
+                   { static_cast<float>(spread),
+                     static_cast<float>(h) } };
+    }
+    else
+    {
+        // L: mirrored
+        face = { { static_cast<float>(w), 0.f },
+                 { 0.f, 0.f },
+                 { 0.f, static_cast<float>(h) },
+                 { mirrorX(static_cast<float>(spread)),
+                   static_cast<float>(h) } };
+        shadow = { { static_cast<float>(w), 0.f },
+                   { static_cast<float>(w),
+                     static_cast<float>(h) },
+                   { mirrorX(static_cast<float>(spread)),
+                     static_cast<float>(h) } };
+    }
+    fillPoly(tile, shadow, params.shadowColor);
+    fillPoly(tile, face, faceColor);
 }
 
 sf::Image
