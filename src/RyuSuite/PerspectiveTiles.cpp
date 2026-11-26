@@ -7,10 +7,7 @@
 
 #include <SFML/System/Vector2.hpp>
 
-#include <cstdint>
-
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -87,247 +84,124 @@ fillPoly(sf::Image& image, const std::vector<sf::Vector2f>& poly,
 namespace RyuSuite
 {
 
-void
-PerspectiveTileGenerator::geometry(const Params& params,
-                                    int& outStripWidth,
-                                    int& outWedgeSpread)
+PerspectiveTileGenerator::Geometry
+PerspectiveTileGenerator::computeGeometry(const Params& params)
 {
-    const int w = std::max(4, params.tileWidthPx);
-    const int h = std::max(4, params.tileHeightPx);
-    outStripWidth = std::clamp(
-        static_cast<int>(std::lround(params.depthPx)), 0, w - 2);
+    Geometry g;
+    g.width = std::max(4, params.tileWidthPx);
+    g.height = std::max(4, params.tileHeightPx);
+    g.thickness = std::clamp(
+        static_cast<int>(std::lround(params.thicknessPx)), 1, g.height - 2);
+    g.topEdge = g.height - g.thickness;
     const float rad = std::clamp(params.angleDeg, 5.f, 85.f)
         * 3.14159265358979f / 180.f;
-    // the shadow wedge diagonal spans the full cell height with the
-    // extrusion slope: cot(angle) horizontally per cell height
-    const float spread = static_cast<float>(h) / std::tan(rad);
-    // the wedge must end inside its start cell so runs assemble
-    // seamlessly whatever the parameter combination
-    outWedgeSpread = std::clamp(static_cast<int>(std::lround(spread)),
-                                1, std::max(1, w - outStripWidth));
+    g.shear = std::clamp(
+        static_cast<int>(std::lround(
+            static_cast<float>(g.height) / std::tan(rad))),
+        0, g.width - 2);
+    return g;
 }
 
 void
 PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
                                      int variant)
 {
-    const int w = std::max(4, params.tileWidthPx);
-    const int h = std::max(4, params.tileHeightPx);
-    int strip = 0;
-    int spread = 0;
-    geometry(params, strip, spread);
+    const Geometry g = computeGeometry(params);
+    const int w = g.width;
+    const int h = g.height;
+    const int tf = g.topEdge;
+    const int sh = g.shear;
+    const auto fx = [&](float x) { return static_cast<float>(x); };
 
-    // mirrored (direction left) = the horizontally flipped tiles
-    const bool mirror = variant == TopStartL || variant == TopEndL
-        || variant == FrontStartL || variant == FrontEndL
-        || variant == TopEndShadedL;
+    // the mirrored (perspective LEFT) tiles are the horizontal flips
+    const bool mirror = variant == LeftEndL || variant == RightEndL;
 
-    const bool isTop = variant == TopStartR || variant == TopEndR
-        || variant == TopFull || variant == TopStartL
-        || variant == TopEndL || variant == TopEndShadedR
-        || variant == TopEndShadedL;
-    const bool isFull = variant == TopFull || variant == FrontFull;
-    const bool isEnd = variant == TopEndR || variant == TopEndL
-        || variant == FrontEndR || variant == FrontEndL;
-    const sf::Color faceColor = isTop ? params.topColor
-                                      : params.frontColor;
-
-    // only the FULL tiles fill the whole cell with the face colour;
-    // start/end caps keep their surroundings TRANSPARENT
-    if (isFull)
+    switch (variant)
     {
-        fillRect(tile, 0, 0, w - 1, h - 1, faceColor);
-        return;
+    case Top:
+        // Tile 2: the fully filled light top part of the plate
+        fillRect(tile, 0, 0, w - 1, tf - 1, params.topColor);
+        break;
+    case Front:
+        // Tile 3: the visible front part (defines the thickness)
+        fillRect(tile, 0, tf, w - 1, h - 1, params.frontColor);
+        break;
+    case Plate:
+        // grid extra: top + front in one cell (interior)
+        fillRect(tile, 0, 0, w - 1, tf - 1, params.topColor);
+        fillRect(tile, 0, tf, w - 1, h - 1, params.frontColor);
+        break;
+    case LeftEndR:
+        // Tile 1, perspective RIGHT: the front's end piece protrudes
+        // at the left => front colour below, transparent notch above
+        // the divide ((0,0) -> (shear, topEdge))
+        fillRect(tile, 0, tf, w - 1, h - 1, params.frontColor);
+        fillPoly(tile,
+                 { { 0.f, 0.f },
+                   { fx(w), 0.f },
+                   { fx(w), fx(tf) },
+                   { fx(sh), fx(tf) } },
+                 params.topColor);
+        break;
+    case RightEndR:
+        // Tile 4, perspective RIGHT: the top overhangs => its shadow
+        // falls on the front part: shadow triangle between
+        // (w, topEdge) -> (w - shear, h) and the right cell edge
+        fillRect(tile, 0, 0, w - 1, tf - 1, params.topColor);
+        fillRect(tile, 0, tf, w - 1, h - 1, params.frontColor);
+        fillPoly(tile,
+                 { { fx(w), fx(tf) },
+                   { fx(w), fx(h) },
+                   { fx(w - sh), fx(h) } },
+                 params.shadowColor);
+        break;
+    case LeftEndL:
+        // Tile 1, perspective LEFT: mirror of RightEndR (shadow on
+        // the front part at the left)
+        fillRect(tile, 0, 0, w - 1, tf - 1, params.topColor);
+        fillRect(tile, 0, tf, w - 1, h - 1, params.frontColor);
+        fillPoly(tile,
+                 { { 0.f, fx(tf) },
+                   { 0.f, fx(h) },
+                   { fx(sh), fx(h) } },
+                 params.shadowColor);
+        break;
+    case RightEndL:
+        // Tile 4, perspective LEFT: mirror of LeftEndR (protruding
+        // front end piece at the right + transparent notch)
+        fillRect(tile, 0, tf, w - 1, h - 1, params.frontColor);
+        fillPoly(tile,
+                 { { fx(w), 0.f },
+                   { 0.f, 0.f },
+                   { 0.f, fx(tf) },
+                   { fx(w - sh), fx(tf) } },
+                 params.topColor);
+        break;
+    default:
+        break;
     }
-
-    const bool isFrontStart = variant == FrontStartR
-        || variant == FrontStartL;
-    const auto mirrorX = [&](float x)
-    { return static_cast<float>(w) - x; };
-
-    // the background of every tile is TRANSPARENT: the plate's
-    // surrounding (the wall behind the start diagonal, the area the
-    // top surface recedes behind at the end) is not part of the tile
-
-    const bool isTopEndShaded = variant == TopEndShadedR
-        || variant == TopEndShadedL;
-
-    if (isFrontStart)
-    {
-        // front band start: CONTINUES the TopStart diagonal, which
-        // enters this cell at (spread, 0) and exits at
-        // (2*spread, h): shadow left of the continued diagonal, solid
-        // front face right of it. With a full-span diagonal the
-        // shadow swallows the cell (all-shadow start); with a flatter
-        // diagonal the solid face takes up the rest of the cell
-        std::vector<sf::Vector2f> shadow;
-        std::vector<sf::Vector2f> face;
-        if (not mirror)
-        {
-            shadow = { { 0.f, 0.f },
-                       { static_cast<float>(spread), 0.f },
-                       { static_cast<float>(2 * spread),
-                         static_cast<float>(h) },
-                       { 0.f, static_cast<float>(h) } };
-            face = { { static_cast<float>(spread), 0.f },
-                     { static_cast<float>(w), 0.f },
-                     { static_cast<float>(w),
-                       static_cast<float>(h) },
-                     { static_cast<float>(2 * spread),
-                       static_cast<float>(h) } };
-        }
-        else
-        {
-            shadow = { { static_cast<float>(w), 0.f },
-                       { mirrorX(static_cast<float>(spread)), 0.f },
-                       { mirrorX(static_cast<float>(2 * spread)),
-                         static_cast<float>(h) },
-                       { static_cast<float>(w),
-                         static_cast<float>(h) } };
-            face = { { mirrorX(static_cast<float>(spread)), 0.f },
-                     { 0.f, 0.f },
-                     { 0.f, static_cast<float>(h) },
-                     { mirrorX(static_cast<float>(2 * spread)),
-                       static_cast<float>(h) } };
-        }
-        fillPoly(tile, shadow, params.shadowColor);
-        fillPoly(tile, face, faceColor);
-        return;
-    }
-
-    if (isTopEndShaded)
-    {
-        // shaded top band end cap: solid face left of the end
-        // diagonal (from (w-spread, 0) to (w, h)) and SHADOW beyond
-        // it - the receding side stays visible instead of turning
-        // transparent (use the plain TopEnd tiles for the cut)
-        if (not mirror)
-        {
-            std::vector<sf::Vector2f> face
-                = { { 0.f, 0.f },
-                    { static_cast<float>(w - spread), 0.f },
-                    { static_cast<float>(w),
-                      static_cast<float>(h) },
-                    { 0.f, static_cast<float>(h) } };
-            std::vector<sf::Vector2f> shadeOrg
-                = { { static_cast<float>(w - spread), 0.f },
-                    { static_cast<float>(w), 0.f },
-                    { static_cast<float>(w),
-                      static_cast<float>(h) } };
-            fillPoly(tile, shadeOrg, params.shadowColor);
-            fillPoly(tile, face, faceColor);
-        }
-        else
-        {
-            std::vector<sf::Vector2f> face
-                = { { static_cast<float>(w), 0.f },
-                    { mirrorX(static_cast<float>(w - spread)), 0.f },
-                    { 0.f, static_cast<float>(h) },
-                    { static_cast<float>(w),
-                      static_cast<float>(h) } };
-            std::vector<sf::Vector2f> shadeOrg
-                = { { mirrorX(static_cast<float>(w - spread)), 0.f },
-                    { 0.f, 0.f },
-                    { 0.f, static_cast<float>(h) } };
-            fillPoly(tile, shadeOrg, params.shadowColor);
-            fillPoly(tile, face, faceColor);
-        }
-        return;
-    }
-
-    if (isEnd)
-    {
-        // END caps
-        if (isTop)
-        {
-            // top band ending: the surface recedes behind the SAME
-            // perspective diagonal - solid face left of it, fully
-            // transparent beyond (the side is not visible at all
-            // from the viewing angle)
-            std::vector<sf::Vector2f> face;
-            if (not mirror)
-            {
-                face = { { 0.f, 0.f },
-                         { static_cast<float>(w - spread), 0.f },
-                         { static_cast<float>(w),
-                           static_cast<float>(h) },
-                         { 0.f, static_cast<float>(h) } };
-            }
-            else
-            {
-                face = { { static_cast<float>(w), 0.f },
-                         { mirrorX(static_cast<float>(w - spread)), 0.f },
-                         { 0.f, static_cast<float>(h) },
-                         { static_cast<float>(w),
-                           static_cast<float>(h) } };
-            }
-            fillPoly(tile, face, faceColor);
-        }
-        else
-        {
-            // front band ending: plain bright face, flushed to the
-            // run's end (the plate's right side is background)
-            fillRect(tile, 0, 0, w - 1, h - 1, faceColor);
-        }
-        return;
-    }
-
-    // START caps: face fill right of the perspective diagonal + the
-    // shadow wedge carved from the run's start corner
-    std::vector<sf::Vector2f> shadow;
-    std::vector<sf::Vector2f> face;
-    if (not mirror)
-    {
-        // R: face = right of the diagonal from (0,0) to (spread,h)
-        face = { { 0.f, 0.f },
-                 { static_cast<float>(w), 0.f },
-                 { static_cast<float>(w),
-                   static_cast<float>(h) },
-                 { static_cast<float>(spread),
-                   static_cast<float>(h) } };
-        shadow = { { 0.f, 0.f },
-                   { 0.f, static_cast<float>(h) },
-                   { static_cast<float>(spread),
-                     static_cast<float>(h) } };
-    }
-    else
-    {
-        // L: mirrored
-        face = { { static_cast<float>(w), 0.f },
-                 { 0.f, 0.f },
-                 { 0.f, static_cast<float>(h) },
-                 { mirrorX(static_cast<float>(spread)),
-                   static_cast<float>(h) } };
-        shadow = { { static_cast<float>(w), 0.f },
-                   { static_cast<float>(w),
-                     static_cast<float>(h) },
-                   { mirrorX(static_cast<float>(spread)),
-                     static_cast<float>(h) } };
-    }
-    fillPoly(tile, shadow, params.shadowColor);
-    fillPoly(tile, face, faceColor);
+    (void)mirror;
 }
 
 sf::Image
 PerspectiveTileGenerator::renderTileset(const Params& params)
 {
-    const int w = std::max(4, params.tileWidthPx);
-    const int h = std::max(4, params.tileHeightPx);
+    const Geometry g = computeGeometry(params);
     sf::Image tileset{ sf::Vector2u{
-                           static_cast<unsigned>(w * VariantCount),
-                           static_cast<unsigned>(h) },
+                           static_cast<unsigned>(g.width * VariantCount),
+                           static_cast<unsigned>(g.height) },
                        sf::Color::Transparent };
-    sf::Image tile{ sf::Vector2u{ static_cast<unsigned>(w),
-                                   static_cast<unsigned>(h) },
+    sf::Image tile{ sf::Vector2u{ static_cast<unsigned>(g.width),
+                                   static_cast<unsigned>(g.height) },
                     sf::Color::Transparent };
     for (int col = 0; col < VariantCount; ++col)
     {
-        tile = sf::Image{ sf::Vector2u{ static_cast<unsigned>(w),
-                                        static_cast<unsigned>(h) },
+        tile = sf::Image{ sf::Vector2u{ static_cast<unsigned>(g.width),
+                                        static_cast<unsigned>(g.height) },
                           sf::Color::Transparent };
         renderTile(tile, params, col);
-        tileset.copy(tile, sf::Vector2u{ static_cast<unsigned>(col * w),
-                                         0 });
+        tileset.copy(tile, sf::Vector2u{
+                               static_cast<unsigned>(col * g.width), 0 });
     }
     return tileset;
 }
@@ -352,9 +226,8 @@ PerspectiveTileGenerator::generate(const Params& params,
         return false;
     }
 
-    // sidecar: uniform grid in the tile size, full-cell collision (all
-    // kit tiles are structural faces; the top band carries no physics
-    // when painted above a level's geometry via its layer)
+    // sidecar: uniform grid in the tile size, full-cell collision
+    // (refine per-tile with the tile collision editor when needed)
     const nlohmann::json json = {
         { "tileSize", nlohmann::json::array({ params.tileWidthPx,
                                               params.tileHeightPx }) },
@@ -377,10 +250,10 @@ PerspectiveTileGenerator::generate(const Params& params,
     {
         return false;
     }
-    fmt::print("PerspectiveTiles: generated plate kit '{}' (12 tiles of "
-               "{}x{}, depth {} px at {} deg).\n",
+    fmt::print("PerspectiveTiles: generated plate kit '{}' (7 tiles of "
+               "{}x{}, thickness {} px, angle {} deg).\n",
                params.tilesetId, params.tileWidthPx, params.tileHeightPx,
-               params.depthPx, params.angleDeg);
+               params.thicknessPx, params.angleDeg);
     return true;
 }
 

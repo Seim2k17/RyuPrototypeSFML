@@ -1,42 +1,34 @@
 /**
- * Procedural perspective blockout tiles for the level editor (F3).
+ * Procedural perspective plate kit for the level editor (F3).
  *
- * Generates the 8-tile plate kit drawn in the reference: a two-row
- * perspective plate (cabinet projection) assembled from
- * - a TOP band (the receding surface, mid tone) and
- * - a FRONT band (the bright face below it),
- * each painted as its own row of tile cells. A run of tiles is
- * capped by a start tile and an end tile whose shadow wedge leans in
- * the run's OWN perspective diagonal (starts right -> ends right;
- * mirrored tiles for the left direction), so plates close correctly
- * in both directions.
+ * Builds Prince-of-Persia-style platforms out of ONE row of tile
+ * cells. The plate is a slab seen slightly from above/behind, sheared
+ * horizontally (the perspective): the light TOP part recedes and the
+ * darker FRONT part (which defines the plate thickness) stays at the
+ * front. The ends carry a diagonal divide whose slope depends on the
+ * perspective angle AND the plate thickness; depending on the
+ * perspective direction the divide area is transparent (the top ends
+ * before the front => the front's end piece protrudes) or shaded
+ * (the top overhangs the front => its shadow).
  *
- * Tileset layout (1 row x 10 columns, R = perspective to the right,
- * L = mirrored to the left):
- * - col 0 TopStartR  top band start cap (dark side strip + shadow
- *                   wedge + top surface)
- * - col 1 TopFull    plain full-celled top surface
- * - col 2 TopEndR   top band end cap (top surface + side strip, NO
- *                   shadow wedge)
- * - col 3 FrontStartR front band start cap (side strip, shadow
- *                   wedge, bright front)
- * - col 4 FrontFull plain full-celled bright front face
- * - col 5 FrontEndR front band end cap (bright front + side strip,
- *                   NO shadow wedge)
- * - col 6 TopStartL mirrored top start cap
- * - col 7 TopEndL   mirrored top end cap (strip only)
- * - col 8 FrontStartL mirrored front start cap
- * - col 9 FrontEndL mirrored front end cap
- * - col 10 TopEndShadedR top band end cap variant: solid face left
- *                   of the end diagonal, shadow beyond it (the
- *                   receding side stays visible)
- * - col 11 TopEndShadedL mirrored shaded top end cap
+ * Kit layout (1 row x 7 columns, cell = tile size):
+ * - col 0 LeftEndR  Tile 1, perspective sheared RIGHT: the front's
+ *                   end piece protrudes at the left (front colour),
+ *                   transparent notch above the divide
+ * - col 1 Top       Tile 2: fully filled light top part of the plate
+ * - col 2 Front     Tile 3: the visible front part (3rd colour); its
+ *                   height param = the plate THICKNESS
+ * - col 3 RightEndR Tile 4, perspective sheared RIGHT: the top
+ *                   overhangs => shadow on the front part
+ * - col 4 Plate     grid extra: top + front combined, to paint whole
+ *                   interior cells with ONE brush stroke
+ * - col 5 LeftEndL  Tile 1, perspective sheared LEFT (mirror of
+ *                   RightEndR): shadow on the front part at the left
+ * - col 6 RightEndL Tile 4, perspective sheared LEFT (mirror of
+ *                   LeftEndR): protruding front end piece at the right
  *
- * How to build a plate: paint the front band row with FrontStart +
- * FrontFull tiles, then paint the top band row (one cell ABOVE it)
- * with TopStart + TopFull + TopEnd. Both rows share the depth
- * parameters: the width of the dark side strip is the extrusion depth,
- * the shadow wedge diagonal is the extrusion angle.
+ * Parameters: tile size, plate thickness (front part px), perspective
+ * angle (diagonal slope), colours (top light, front, shadow).
  *
  * @author: Simon Nguyen
  * @date: 04/25/2025
@@ -59,60 +51,64 @@ class PerspectiveTileGenerator
   public:
     struct Params
     {
-        /// pixel size of one generated tile (= paint grid cell, not
-        /// necessarily square, e.g. wide PoP-style floor cells)
-        int tileWidthPx = 32;
+        /// pixel size of one tile (= paint grid cell)
+        int tileWidthPx = 96;
         int tileHeightPx = 32;
-        /// extrusion depth in pixels = width of the dark side strip
-        /// (the visible depth of the plate ends)
-        float depthPx = 12.f;
-        /// extrusion angle in degrees (5..85): slope of the shadow
-        /// wedge diagonal; the wedge spans the full cell height
-        float angleDeg = 30.f;
-        /// solid blockout face colours (front bright, top mid tone,
-        /// side dark, shadow darkest)
-        sf::Color frontColor{ 150, 168, 168 };
-        sf::Color topColor{ 96, 118, 122 };
-        sf::Color sideColor{ 70, 70, 70 };
+        /// plate thickness in px = the height of the visible front
+        /// part (Tile 3); the top part fills the rest of the cell
+        float thicknessPx = 12.f;
+        /// perspective angle in degrees (5..85): slope of the end
+        /// divides; also controls how much of the protruding/shadow
+        /// area the end tiles show
+        float angleDeg = 45.f;
+        /// colours: top light (Tile 2), front (Tile 3), shadow
+        sf::Color topColor{ 132, 149, 149 };
+        sf::Color frontColor{ 89, 109, 115 };
         sf::Color shadowColor{ 8, 53, 66 };
         /// tileset id (file stem in assets/scenes/tilesets/)
-        std::string tilesetId = "perspective_tiles";
+        std::string tilesetId = "perspective_plate";
     };
 
     /// tileset column indices (see class comment)
     enum Variant {
-        TopStartR = 0,
-        TopFull = 1,
-        TopEndR = 2,
-        FrontStartR = 3,
-        FrontFull = 4,
-        FrontEndR = 5,
-        TopStartL = 6,
-        TopEndL = 7,
-        FrontStartL = 8,
-        FrontEndL = 9,
-        TopEndShadedR = 10,
-        TopEndShadedL = 11,
-        VariantCount = 12
+        LeftEndR = 0,
+        Top = 1,
+        Front = 2,
+        RightEndR = 3,
+        Plate = 4,
+        LeftEndL = 5,
+        RightEndL = 6,
+        VariantCount = 7
     };
 
-    /// side-strip width (extrusion depth) + shadow-wedge diagonal
-    /// spread, both clamped against the tile cell
-    static void geometry(const Params& params, int& outStripWidth,
-                         int& outWedgeSpread);
+    /// geometry values of one parameter set: cell size, front part
+    /// height (thickness) and the diagonal run of the perspective
+    /// shear across the cell height (all clamped to the cell)
+    struct Geometry
+    {
+        int width = 0;
+        int height = 0;
+        /// lower edge of the top part = height - thickness
+        int topEdge = 0;
+        /// height of the front part (the plate thickness)
+        int thickness = 0;
+        /// horizontal run of the perspective diagonal across the cell
+        int shear = 0;
+    };
 
-    /// renders one variant tile into \p tile (full cell, opaque:
-    /// face colour + shadow wedge + dark side strip as per variant)
+    static Geometry computeGeometry(const Params& params);
+
+    /// renders one variant tile into \\p tile (transparent background)
     static void renderTile(sf::Image& tile, const Params& params,
                            int variant);
 
-    /// renders the whole 1x8 tileset image from \p params
+    /// renders the whole 1x7 kit image from \\p params
     static sf::Image renderTileset(const Params& params);
 
-    /// renders the tileset image and writes it + its json sidecar into
-    /// assets/scenes/tilesets/<tilesetId>.{png,json}, then registers or
-    /// refreshes the tileset in \p registry; false when writing or
-    /// loading the png fails
+    /// renders the kit and writes it + its json sidecar into
+    /// assets/scenes/tilesets/<tilesetId>.{png,json}, then registers
+    /// or refreshes the tileset in \\p registry; false when writing
+    /// or loading the png fails
     static bool generate(const Params& params, SceneTextureRegistry& registry);
 };
 

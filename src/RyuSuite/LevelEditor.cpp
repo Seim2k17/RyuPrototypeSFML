@@ -1706,18 +1706,15 @@ Editor::saveEditorSettings()
         {"id", mPerspectiveParams.tilesetId},
         {"tileWidth", mPerspectiveParams.tileWidthPx},
         {"tileHeight", mPerspectiveParams.tileHeightPx},
-        {"depth", mPerspectiveParams.depthPx},
+        {"thickness", mPerspectiveParams.thicknessPx},
         {"angle", mPerspectiveParams.angleDeg},
         {"autoGenerate", mPerspectiveAutoGenerate},
-        {"front", nlohmann::json::array(
-            { mPerspectiveParams.frontColor.r, mPerspectiveParams.frontColor.g,
-              mPerspectiveParams.frontColor.b })},
         {"top", nlohmann::json::array(
             { mPerspectiveParams.topColor.r, mPerspectiveParams.topColor.g,
               mPerspectiveParams.topColor.b })},
-        {"side", nlohmann::json::array(
-            { mPerspectiveParams.sideColor.r, mPerspectiveParams.sideColor.g,
-              mPerspectiveParams.sideColor.b })},
+        {"front", nlohmann::json::array(
+            { mPerspectiveParams.frontColor.r, mPerspectiveParams.frontColor.g,
+              mPerspectiveParams.frontColor.b })},
         {"shadow", nlohmann::json::array(
             { mPerspectiveParams.shadowColor.r,
               mPerspectiveParams.shadowColor.g,
@@ -1759,44 +1756,40 @@ Editor::loadEditorSettings()
         {
             const auto& perspective = settings["perspectiveTiles"];
             mPerspectiveParams.tilesetId
-                = perspective.value("id", "perspective_tiles");
+                = perspective.value("id", "perspective_plate");
             mPerspectiveParams.tileWidthPx = std::clamp(
-                perspective.value("tileWidth", 32), 8, 512);
+                perspective.value("tileWidth", 96), 8, 512);
             mPerspectiveParams.tileHeightPx = std::clamp(
-                perspective.value("tileHeight", 32), 8, 256);
-            mPerspectiveParams.depthPx
-                = std::clamp(perspective.value("depth", 12.f), 0.f, 96.f);
+                perspective.value("tileHeight", 32), 8, 512);
+            mPerspectiveParams.thicknessPx = std::clamp(
+                perspective.value("thickness", 12.f), 1.f, 511.f);
             mPerspectiveParams.angleDeg = std::clamp(
-                perspective.value("angle", 30.f), 0.f, 75.f);
+                perspective.value("angle", 45.f), 5.f, 85.f);
             mPerspectiveAutoGenerate
                 = perspective.value("autoGenerate", false);
             const auto loadColor = [](const nlohmann::json& json,
-                                     std::uint8_t defaultGray) -> sf::Color
+                                     sf::Color fallback) -> sf::Color
             {
                 if (not json.is_array() or json.size() < 3)
                 {
-                    return { defaultGray, defaultGray, defaultGray };
+                    return fallback;
                 }
                 return { static_cast<std::uint8_t>(json.at(0).get<int>()),
                          static_cast<std::uint8_t>(json.at(1).get<int>()),
                          static_cast<std::uint8_t>(json.at(2).get<int>()) };
             };
+            mPerspectiveParams.topColor = loadColor(
+                perspective.contains("top") ? perspective["top"]
+                                            : nlohmann::json(),
+                sf::Color(132, 149, 149));
             mPerspectiveParams.frontColor = loadColor(
                 perspective.contains("front") ? perspective["front"]
                                               : nlohmann::json(),
-                188);
-            mPerspectiveParams.topColor = loadColor(
-                perspective.contains("top") ? perspective["top"]
-                                             : nlohmann::json(),
-                132);
-            mPerspectiveParams.sideColor = loadColor(
-                perspective.contains("side") ? perspective["side"]
-                                              : nlohmann::json(),
-                70);
+                sf::Color(89, 109, 115));
             mPerspectiveParams.shadowColor = loadColor(
                 perspective.contains("shadow") ? perspective["shadow"]
                                                : nlohmann::json(),
-                30);
+                sf::Color(8, 53, 66));
         }
         fmt::print("LevelEditor: loaded editor-settings from {}\n",
                    mSettingsPath);
@@ -2519,8 +2512,11 @@ Editor::drawPerspectiveTilesWindow()
             = std::clamp(mPerspectiveParams.tileHeightPx, 8, 256);
         changed = true;
     }
-    if (ImGui::SliderFloat("Depth px", &mPerspectiveParams.depthPx, 0.f,
-                           96.f, "%.0f px"))
+    if (ImGui::SliderFloat("Plate thickness px",
+                           &mPerspectiveParams.thicknessPx, 1.f,
+                           static_cast<float>(
+                               std::max(2, mPerspectiveParams.tileHeightPx - 1)),
+                           "%.0f px"))
     {
         changed = true;
     }
@@ -2540,8 +2536,8 @@ Editor::drawPerspectiveTilesWindow()
                           static_cast<std::uint8_t>(rgb.at(2) * 255.f));
         return true;
     };
+    changed |= colorEdit("Top (light)", mPerspectiveParams.topColor);
     changed |= colorEdit("Front", mPerspectiveParams.frontColor);
-    changed |= colorEdit("Top", mPerspectiveParams.topColor);
     changed |= colorEdit("Shadow", mPerspectiveParams.shadowColor);
 
     if (ImGui::Checkbox("Auto-generate on change", &mPerspectiveAutoGenerate))
@@ -2625,20 +2621,12 @@ Editor::drawPerspectiveTilesWindow()
     }
 
     ImGui::Spacing();
-    ImGui::TextDisabled("kit: topStart, topFull, topEnd, topEndShaded |");
-    ImGui::TextDisabled("frontStart, frontFull, frontEnd + the L set");
-    ImGui::TextDisabled("the front start continues the top diagonal");
-    ImGui::TextDisabled("R tiles run left->right, L tiles right->left;");
-    ImGui::TextDisabled("tile backgrounds are transparent; the top");
-    ImGui::TextDisabled("end caps solids fade behind the diagonal");
-    ImGui::TextDisabled("paint BOTH rows in the SAME columns: topStart");
-    ImGui::TextDisabled("above frontStart, topFull above frontFull ...");
-    ImGui::TextDisabled("the front start cell is pure shadow: the bright");
-    ImGui::TextDisabled("front begins in the NEXT column (reference look)");
-    ImGui::TextDisabled("wedge spread is clamped to fit the start cell");
-    ImGui::TextDisabled("the generated tileset is procedural: painted");
-    ImGui::TextDisabled("tiles re-skin when the parameters change; use a");
-    ImGui::TextDisabled("permanent copy to freeze the current look");
+    ImGui::TextDisabled("4-tile plate kit (one row of cells):");
+    ImGui::TextDisabled("col0 leftEnd, col1 top, col2 front, col3 rightEnd");
+    ImGui::TextDisabled("(perspective RIGHT) + col4 plate (top+front in");
+    ImGui::TextDisabled("one cell), col5/6 the mirrored ends for the");
+    ImGui::TextDisabled("perspective LEFT; the end divides follow the");
+    ImGui::TextDisabled("angle and the plate thickness params");
     if (not mPerspectiveSnapshotId.empty())
     {
         ImGui::TextDisabled("last snapshot: %s",
