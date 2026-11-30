@@ -96,6 +96,7 @@ PerspectiveTileGenerator::computeGeometry(const Params& params)
         static_cast<int>(std::lround(
             static_cast<float>(g.height) / std::tan(rad))),
         1, g.width - 2);
+    g.seamWidth = std::clamp((g.shear + 4) / 8, 1, g.width / 4);
     return g;
 }
 
@@ -107,60 +108,59 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     const int w = g.width;
     const int h = g.height;
     const int s = g.shear;
+    const int sw = g.seamWidth;
     const auto fx = [&](float x) { return static_cast<float>(x); };
 
-    // variants 6/7/8 are the horizontal flips of 0/2/4
-    const bool mirror = variant == TopLeftEndShadowM
-        or variant == TopEndM or variant == FrontEndM;
-    const int base = mirror ? variant - 6 : variant;
+    // variants 5-8 are the horizontal flips of 0-3
+    const bool mirror = variant >= TopStartM;
+    const int base = mirror ? variant - TopStartM : variant;
 
-    // perspective diagonal across the cell, rising bottom-left ->
-    // top-right from (0,h) to (s,0); flipped for the mirrored variants
+    // maps a point to the (possibly mirrored) tile; the box's
+    // perspective diagonal runs from (s,0) down to (w,h)
     const auto diag = [&](float x, float y)
     {
-        return sf::Vector2f{ mirror ? fx(w - 1 - x) : x, y };
+        return sf::Vector2f{ mirror ? fx(w - x) : x, y };
     };
 
-    // end triangle: the part left of the diagonal
-    // {(0,0),(s,0),(0,h)} (mirrored automatically)
-    const std::vector<sf::Vector2f> endTriangle = {
-        diag(0.f, 0.f), diag(fx(s), 0.f), diag(0.f, fx(h))
-    };
-    // the rest of the cell right of the diagonal
-    const std::vector<sf::Vector2f> rest = {
-        diag(fx(s), 0.f), diag(fx(w), 0.f), diag(fx(w), fx(h)),
-        diag(0.f, fx(h))
+    // dark seam strip along the cell-boundary diagonal
+    // (s,0)->(w,h), seamWidth to its right
+    const std::vector<sf::Vector2f> seam = {
+        diag(fx(s), 0.f), diag(fx(s + sw), 0.f),
+        diag(fx(w + sw), fx(h)), diag(fx(w), fx(h))
     };
 
     switch (base)
     {
-    case TopLeftEndShadow:
-        // top band start cell: shadow triangle left of the divide,
-        // light top right of it
-        fillPoly(tile, endTriangle, params.shadowColor);
-        fillPoly(tile, rest, params.topColor);
+    case TopStart:
+        // near end of the top band: dark side face left of the
+        // end diagonal (bounded by the vertical silhouette at s),
+        // light top right of it, transparent left of the silhouette
+        fillPoly(tile, { diag(fx(s), 0.f), diag(fx(s), fx(h)),
+                         diag(fx(w), fx(h)) }, params.sideColor);
+        fillPoly(tile, { diag(fx(s), 0.f), diag(fx(w), 0.f),
+                         diag(fx(w), fx(h)) }, params.topColor);
         break;
     case TopFull:
+        // light top cell with the dark seam of the next boundary
         fillRect(tile, 0, 0, w - 1, h - 1, params.topColor);
+        fillPoly(tile, seam, params.sideColor);
         break;
     case TopEnd:
-        // top band end cell: the top recedes first - light triangle
-        // left of the end diagonal, transparent beyond
-        fillPoly(tile, endTriangle, params.topColor);
+        // far end of the top band: light left of the end diagonal,
+        // dark sliver, transparent beyond
+        fillPoly(tile, { diag(0.f, 0.f), diag(fx(s), 0.f),
+                         diag(fx(w), fx(h)), diag(0.f, fx(h)) },
+                 params.topColor);
+        fillPoly(tile, seam, params.sideColor);
+        break;
+    case FrontStart:
+        // near end of the front band: dark side face right of the
+        // end diagonal, transparent left of it
+        fillPoly(tile, { diag(fx(s), 0.f), diag(fx(w), 0.f),
+                         diag(fx(w), fx(h)) }, params.sideColor);
         break;
     case FrontFull:
         fillRect(tile, 0, 0, w - 1, h - 1, params.frontColor);
-        break;
-    case FrontEnd:
-        // front band end cell: front triangle left of the end
-        // diagonal (the front sticks out past the top's end)
-        fillPoly(tile, endTriangle, params.frontColor);
-        break;
-    case TopLeftEndFront:
-        // top band start cell, flipped lighting: the triangle left
-        // of the divide shows the front's end piece (front colour)
-        fillPoly(tile, endTriangle, params.frontColor);
-        fillPoly(tile, rest, params.topColor);
         break;
     default:
         break;

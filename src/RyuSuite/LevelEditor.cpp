@@ -1714,10 +1714,10 @@ Editor::saveEditorSettings()
         {"front", nlohmann::json::array(
             { mPerspectiveParams.frontColor.r, mPerspectiveParams.frontColor.g,
               mPerspectiveParams.frontColor.b })},
-        {"shadow", nlohmann::json::array(
-            { mPerspectiveParams.shadowColor.r,
-              mPerspectiveParams.shadowColor.g,
-              mPerspectiveParams.shadowColor.b })}};
+        {"side", nlohmann::json::array(
+            { mPerspectiveParams.sideColor.r,
+              mPerspectiveParams.sideColor.g,
+              mPerspectiveParams.sideColor.b })}};
     oSet << settings.dump(2) << "\n";
     fmt::print("LevelEditor: saved editor-settings to {}\n",
                mSettingsPath);
@@ -1757,11 +1757,11 @@ Editor::loadEditorSettings()
             mPerspectiveParams.tilesetId
                 = perspective.value("id", "perspective_plate");
             mPerspectiveParams.tileWidthPx = std::clamp(
-                perspective.value("tileWidth", 96), 8, 512);
+                perspective.value("tileWidth", 50), 8, 512);
             mPerspectiveParams.tileHeightPx = std::clamp(
-                perspective.value("tileHeight", 32), 8, 512);
+                perspective.value("tileHeight", 10), 4, 512);
             mPerspectiveParams.angleDeg = std::clamp(
-                perspective.value("angle", 45.f), 5.f, 85.f);
+                perspective.value("angle", 26.57f), 5.f, 85.f);
             mPerspectiveAutoGenerate
                 = perspective.value("autoGenerate", false);
             const auto loadColor = [](const nlohmann::json& json,
@@ -1778,15 +1778,17 @@ Editor::loadEditorSettings()
             mPerspectiveParams.topColor = loadColor(
                 perspective.contains("top") ? perspective["top"]
                                             : nlohmann::json(),
-                sf::Color(132, 149, 149));
+                sf::Color(212, 190, 205));
             mPerspectiveParams.frontColor = loadColor(
                 perspective.contains("front") ? perspective["front"]
                                               : nlohmann::json(),
-                sf::Color(89, 109, 115));
-            mPerspectiveParams.shadowColor = loadColor(
-                perspective.contains("shadow") ? perspective["shadow"]
-                                               : nlohmann::json(),
-                sf::Color(8, 53, 66));
+                sf::Color(215, 123, 186));
+            mPerspectiveParams.sideColor = loadColor(
+                perspective.contains("side") ? perspective["side"]
+                    : (perspective.contains("shadow")
+                           ? perspective["shadow"]
+                           : nlohmann::json()),
+                sf::Color(150, 88, 132));
         }
         fmt::print("LevelEditor: loaded editor-settings from {}\n",
                    mSettingsPath);
@@ -2486,7 +2488,6 @@ Editor::drawPerspectiveTilesWindow()
         "whose row height is the plate thickness. Cols 6-8 are the "
         "flipped variants for the other direction. Written to "
         "assets/scenes/tilesets/ - paint it with the tile tools.");
-    ImGui::Spacing();
 
     bool changed = false;
 
@@ -2528,7 +2529,7 @@ Editor::drawPerspectiveTilesWindow()
     };
     changed |= colorEdit("Top (light)", mPerspectiveParams.topColor);
     changed |= colorEdit("Front", mPerspectiveParams.frontColor);
-    changed |= colorEdit("Shadow", mPerspectiveParams.shadowColor);
+    changed |= colorEdit("Side (dark)", mPerspectiveParams.sideColor);
 
     if (ImGui::Checkbox("Auto-generate on change", &mPerspectiveAutoGenerate))
     {
@@ -2612,11 +2613,12 @@ Editor::drawPerspectiveTilesWindow()
 
     ImGui::Spacing();
     ImGui::TextDisabled("9-tile plate kit (1x9): top band = cols");
-    ImGui::TextDisabled("0 leftEndShadow, 1 topFull, 2 topEnd,");
-    ImGui::TextDisabled("5 leftEndFront; front band = cols 3 frontFull,");
-    ImGui::TextDisabled("4 frontEnd; cols 6/7/8 = flipped 0/2/4.");
-    ImGui::TextDisabled("Plate: top row [0][1]..[2], front row [3]..[4]");
-    ImGui::TextDisabled("in the same columns (diagonal per the angle).");
+    ImGui::TextDisabled("0 topStart, 1 topFull(+seam), 2 topEnd;");
+    ImGui::TextDisabled("front band = col 3 frontStart (side face),");
+    ImGui::TextDisabled("col 4 frontFull; cols 5-8 = flipped 0-3.");
+    ImGui::TextDisabled("Sheared left: top [0][1]..[2], front [3][4]..");
+    ImGui::TextDisabled("[4]; sheared right: top [7][6]..[5], front");
+    ImGui::TextDisabled("[4]..[4][8]. 26.57 deg -> shear 2x height.");
     if (not mPerspectiveSnapshotId.empty())
     {
         ImGui::TextDisabled("last snapshot: %s",
