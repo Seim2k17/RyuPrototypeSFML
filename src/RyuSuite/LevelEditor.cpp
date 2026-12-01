@@ -1931,6 +1931,18 @@ Editor::beginTileStroke(bool erase, const sf::Vector2f& posPx)
                        "as the brush (texture picker).\n");
             return;
         }
+        // the procedural working tileset must never be painted
+        // with: redirect the brush to the parameter-baked copy so
+        // painted tiles stay stable when the params change later
+        if (mEditTextureId == mPerspectiveParams.tilesetId)
+        {
+            const std::string bakedId = ensureBakedPerspectiveTileset();
+            if (not bakedId.empty())
+            {
+                mEditTextureId = bakedId;
+                if (tileToolActive()) { syncTileGridToBrush(); }
+            }
+        }
         syncTileGridToBrush();
     }
     mTileStrokeActive = true;
@@ -2068,11 +2080,40 @@ Editor::placeTileAt(const sf::Vector2f& cellCenterPx)
     mTileStrokeIndices.push_back(static_cast<int>(objects.size()) - 1);
 }
 
+std::string
+Editor::ensureBakedPerspectiveTileset()
+{
+    if (mWorld == nullptr) { return {}; }
+    const std::string bakedId
+        = RyuSuite::PerspectiveTileGenerator::bakedTilesetId(
+            mPerspectiveParams);
+    auto& registry = mWorld->getTextureRegistry();
+    if (registry.tileset(bakedId) == nullptr
+        or not std::filesystem::exists(fmt::format(
+            "assets/scenes/tilesets/{}.png", bakedId)))
+    {
+        auto baked = mPerspectiveParams;
+        baked.tilesetId = bakedId;
+        if (not RyuSuite::PerspectiveTileGenerator::generate(
+                baked, registry))
+        {
+            return {};
+        }
+        fmt::print("LevelEditor: baked perspective tileset '{}' for "
+                   "painting.\n",
+                   bakedId);
+    }
+    return bakedId;
+}
+
 void
 Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
 {
     if (mWorld == nullptr) { return; }
-    const std::string tilesetId = mPerspectiveParams.tilesetId;
+    // painting always happens on the parameter-baked copy of the
+    // kit, never on the procedural working tileset
+    const std::string tilesetId = ensureBakedPerspectiveTileset();
+    if (tilesetId.empty()) { return; }
     auto& registry = mWorld->getTextureRegistry();
     if (registry.tileset(tilesetId) == nullptr) { return; }
 
@@ -2585,13 +2626,18 @@ Editor::generatePerspectiveTileset()
     {
         return;
     }
-    // hand the full-cube tile to the paint brush right away: pick other
-    // variants (front+top, front+side, front only, mirrored row) through
-    // the texture picker
-    mEditTextureId = mPerspectiveParams.tilesetId;
-    mEditTileCol = 0;
-    mEditTileRow = 0;
-    if (tileToolActive()) { syncTileGridToBrush(); }
+    // hand the brush the PARAMETER-BAKED copy (stable look): tiles
+    // painted with it never re-skin when the params change later;
+    // the working tileset stays a live preview in this window.
+    // Other variants are picked through the texture picker.
+    const std::string bakedId = ensureBakedPerspectiveTileset();
+    if (not bakedId.empty())
+    {
+        mEditTextureId = bakedId;
+        mEditTileCol = 0;
+        mEditTileRow = 0;
+        if (tileToolActive()) { syncTileGridToBrush(); }
+    }
 }
 
 void
@@ -2703,12 +2749,18 @@ Editor::drawPerspectiveTilesWindow()
                 // generate first so the brush has a tileset to paint
                 generatePerspectiveTileset();
             }
-            // paint with this kit: brush = tileset col 0, tool = placer
-            mEditTextureId = mPerspectiveParams.tilesetId;
-            mEditTileCol = 0;
-            mEditTileRow = 0;
-            switchTool(Tool::TilePlacer);
-            syncTileGridToBrush();
+            // paint with this kit: brush = the BAKED copy (stable
+            // look), tileset col 0, tool = placer
+            const std::string bakedId = ensureBakedPerspectiveTileset();
+            if (bakedId.empty()) { mPlatePaintActive = false; }
+            else
+            {
+                mEditTextureId = bakedId;
+                mEditTileCol = 0;
+                mEditTileRow = 0;
+                switchTool(Tool::TilePlacer);
+                syncTileGridToBrush();
+            }
         }
     }
     if (ImGui::RadioButton("Sheared left##plate",

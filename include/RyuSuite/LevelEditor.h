@@ -226,6 +226,12 @@ class Editor
     /// currentCell) with the correct kit tiles; erases the tiles the
     /// stroke placed so far first, so the plate follows the drag live
     void paintPlateForStroke(const sf::Vector2i& currentCell);
+    /// id of the PARAMETER-BAKED copy of the current perspective kit
+    /// (deterministic id from the params); generates the png+sidecar
+    /// on first use. ALL painting happens on the baked copy so
+    /// already-painted tiles never re-skin when the working
+    /// parameters change later. Empty string on failure.
+    std::string ensureBakedPerspectiveTileset();
 
     /// optional persistence hook (see setLayoutSaveHook)
     std::function<void()> mLayoutSaveHook;

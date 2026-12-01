@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -383,6 +384,33 @@ PerspectiveTileGenerator::generate(const Params& params,
                params.tileWidthPx, params.tileHeightPx, g.depth, g.topRows,
                params.angleDeg);
     return true;
+}
+
+std::string
+PerspectiveTileGenerator::bakedTilesetId(const Params& params)
+{
+    // FNV-1a over every rendering-relevant parameter: the id (and
+    // with it the png file) changes exactly when the look changes
+    std::uint32_t hash = 2166136261u;
+    const auto mix = [&hash](const std::uint32_t v)
+    {
+        hash ^= v;
+        hash *= 16777619u;
+    };
+    const auto mixf = [&mix](const float f)
+    {
+        std::uint32_t bits = 0;
+        std::memcpy(&bits, &f, sizeof(bits));
+        mix(bits);
+    };
+    mix(static_cast<std::uint32_t>(params.tileWidthPx));
+    mix(static_cast<std::uint32_t>(params.tileHeightPx));
+    mix(static_cast<std::uint32_t>(params.depthPx));
+    mixf(params.angleDeg);
+    mix(params.topColor.toInteger());
+    mix(params.frontColor.toInteger());
+    mix(params.sideColor.toInteger());
+    return fmt::format("{}_{:08x}", params.tilesetId, hash);
 }
 
 } // namespace RyuSuite

@@ -120,6 +120,12 @@ class PerspectiveTileGenerator
     /// assets/scenes/tilesets/<tilesetId>.{png,json}, then registers
     /// or refreshes the tileset in \p registry
     static bool generate(const Params& params, SceneTextureRegistry& registry);
+
+    /// deterministic id for a PARAMETER-BAKED copy of the kit
+    /// ("<tilesetId>_<params hash>"): same params always map to the
+    /// same id/file, so tiles painted onto a baked copy never
+    /// re-skin when the working parameters change later
+    static std::string bakedTilesetId(const Params& params);
 };
 
 } // namespace RyuSuite
