@@ -234,7 +234,6 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     const int r = base / 3;
     const int kind = base % 3;
     const int d = w - (r + 1) * s; // diagonal x at the row's top edge
-    const int sil = w - k * s;     // vertical silhouette x
     // dark seam strip along the diagonal, seamWidth to its right
     const std::vector<sf::Vector2f> seam = {
         diag(fx(d), 0.f), diag(fx(d + sw), 0.f),
@@ -243,12 +242,22 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     switch (kind)
     {
     case 0:
-        // near end: dark side face left of the end diagonal
-        // (bounded by the vertical silhouette), light top right of
-        // it, transparent left of the silhouette
-        fillPoly(tile, { diag(fx(sil), 0.f), diag(fx(d), 0.f),
-                         diag(fx(d + s), fx(h)), diag(fx(sil), fx(h)) },
-                 params.sideColor);
+        // near end: the side face is a diagonal STRIP of width s per
+        // band row (sliding right by s each row - the shear affects
+        // every cell), capped by the apex triangle at the rearmost
+        // row (vertical silhouette at w-k*s). The strip is bounded
+        // right by the end diagonal, left by the box's bottom-left
+        // edge; light top right of the diagonal.
+        {
+            const int a0 = std::min(k, r + 2) * s;
+            const int b0 = std::min(k, r + 1) * s;
+            const int a1 = std::min(k, r + 1) * s;
+            const int b1 = r * s;
+            fillPoly(tile, { diag(fx(w - a0), 0.f), diag(fx(w - b0), 0.f),
+                             diag(fx(w - b1), fx(h)),
+                             diag(fx(w - a1), fx(h)) },
+                     params.sideColor);
+        }
         fillPoly(tile, { diag(fx(d), 0.f), diag(fx(w), 0.f),
                          diag(fx(w), fx(h)), diag(fx(d + s), fx(h)) },
                  params.topColor);
