@@ -97,7 +97,82 @@ PerspectiveTileGenerator::computeGeometry(const Params& params)
             static_cast<float>(g.height) / std::tan(rad))),
         1, g.width - 2);
     g.seamWidth = std::clamp((g.shear + 4) / 8, 1, g.width / 4);
+    // plate depth -> top band rows (rounded); the band's silhouette
+    // needs k*shear inside the cell: k <= (w-1)/shear
+    const int maxRows = std::max(1, (g.width - 1) / g.shear);
+    g.topRows = std::clamp(
+        (std::max(2, params.depthPx) + g.height / 2) / g.height,
+        1, maxRows);
+    g.depth = g.topRows * g.height;
     return g;
+}
+
+// ---- kit column indices (see PerspectiveTiles.h) ------------------------
+
+int
+PerspectiveTileGenerator::kitColumnCount(const Params& params)
+{
+    return 6 * computeGeometry(params).topRows + 3;
+}
+
+int
+PerspectiveTileGenerator::topStartIndex(const Params& params,
+                                        int rowFromBottom)
+{
+    return 3 * rowFromBottom;
+}
+
+int
+PerspectiveTileGenerator::topFullIndex(const Params& params,
+                                       int rowFromBottom)
+{
+    return 3 * rowFromBottom + 1;
+}
+
+int
+PerspectiveTileGenerator::topEndIndex(const Params& params,
+                                      int rowFromBottom)
+{
+    return 3 * rowFromBottom + 2;
+}
+
+int
+PerspectiveTileGenerator::frontStartIndex(const Params& params)
+{
+    return 3 * computeGeometry(params).topRows;
+}
+
+int
+PerspectiveTileGenerator::frontFullIndex(const Params& params)
+{
+    return 3 * computeGeometry(params).topRows + 1;
+}
+
+int
+PerspectiveTileGenerator::topStartMIndex(const Params& params,
+                                         int rowFromBottom)
+{
+    return 3 * computeGeometry(params).topRows + 2 + 3 * rowFromBottom;
+}
+
+int
+PerspectiveTileGenerator::topFullMIndex(const Params& params,
+                                        int rowFromBottom)
+{
+    return topStartMIndex(params, rowFromBottom) + 1;
+}
+
+int
+PerspectiveTileGenerator::topEndMIndex(const Params& params,
+                                        int rowFromBottom)
+{
+    return topStartMIndex(params, rowFromBottom) + 2;
+}
+
+int
+PerspectiveTileGenerator::frontStartMIndex(const Params& params)
+{
+    return 6 * computeGeometry(params).topRows + 2;
 }
 
 void
@@ -109,60 +184,87 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     const int h = g.height;
     const int s = g.shear;
     const int sw = g.seamWidth;
+    const int k = g.topRows;
     const auto fx = [&](float x) { return static_cast<float>(x); };
 
-    // variants 5-8 are the horizontal flips of 0-3
-    const bool mirror = variant >= TopStartM;
-    const int base = mirror ? variant - TopStartM : variant;
+    // kit layout: cols 0..3k-1 = top tiles of band row r (from the
+    // band bottom, r = variant/3), 3k/3k+1 = FrontStart/FrontFull,
+    // 3k+2..6k+1 = mirrored top tiles, 6k+2 = FrontStartM
+    const int colBase = 3 * k;
+    bool mirror = false;
+    int base = variant;
+    if (variant == frontStartMIndex(params))
+    {
+        base = colBase; // FrontStart, mirrored below
+        mirror = true;
+    }
+    else if (variant >= colBase + 2)
+    {
+        mirror = true;
+        base = variant - (colBase + 2);
+    }
 
     // maps a point to the (possibly mirrored) tile; the box's
-    // perspective end diagonal rises at the angle: it runs from
-    // (w-s,0) down to (w,h) (slope s/h = tan(angle))
+    // perspective diagonals rise at the angle with slope s/h
     const auto diag = [&](float x, float y)
     {
         return sf::Vector2f{ mirror ? fx(w - x) : x, y };
     };
-    const int d = w - s; // x of the diagonal at the top edge
 
-    // dark seam strip along the cell-boundary diagonal
-    // (w-s,0)->(w,h), seamWidth to its right
+    if (base >= colBase)
+    {
+        // front band tiles
+        if (base == colBase)
+        {
+            // near end of the front band: dark side face right of
+            // the end diagonal, transparent left of it
+            fillPoly(tile, { diag(fx(w - s), 0.f), diag(fx(w), 0.f),
+                             diag(fx(w), fx(h)) }, params.sideColor);
+        }
+        else
+        {
+            fillRect(tile, 0, 0, w - 1, h - 1, params.frontColor);
+        }
+        return;
+    }
+
+    // top band tiles: band row r counted from the band bottom; the
+    // end/seam diagonals of row r run from (d,0) down to (d+s,h),
+    // the plate silhouette is the vertical at sil = w - k*s
+    const int r = base / 3;
+    const int kind = base % 3;
+    const int d = w - (r + 1) * s; // diagonal x at the row's top edge
+    const int sil = w - k * s;     // vertical silhouette x
+    // dark seam strip along the diagonal, seamWidth to its right
     const std::vector<sf::Vector2f> seam = {
         diag(fx(d), 0.f), diag(fx(d + sw), 0.f),
-        diag(fx(w + sw), fx(h)), diag(fx(w), fx(h))
+        diag(fx(d + s + sw), fx(h)), diag(fx(d + s), fx(h))
     };
-
-    switch (base)
+    switch (kind)
     {
-    case TopStart:
-        // near end of the top band: dark side face left of the
-        // end diagonal (bounded by the vertical silhouette at w-s),
-        // light top right of it, transparent left of the silhouette
-        fillPoly(tile, { diag(fx(d), 0.f), diag(fx(d), fx(h)),
-                         diag(fx(w), fx(h)) }, params.sideColor);
+    case 0:
+        // near end: dark side face left of the end diagonal
+        // (bounded by the vertical silhouette), light top right of
+        // it, transparent left of the silhouette
+        fillPoly(tile, { diag(fx(sil), 0.f), diag(fx(d), 0.f),
+                         diag(fx(d + s), fx(h)), diag(fx(sil), fx(h)) },
+                 params.sideColor);
         fillPoly(tile, { diag(fx(d), 0.f), diag(fx(w), 0.f),
-                         diag(fx(w), fx(h)) }, params.topColor);
+                         diag(fx(w), fx(h)), diag(fx(d + s), fx(h)) },
+                 params.topColor);
         break;
-    case TopFull:
+    case 1:
         // light top cell with the dark seam of the next boundary
         fillRect(tile, 0, 0, w - 1, h - 1, params.topColor);
         fillPoly(tile, seam, params.sideColor);
         break;
-    case TopEnd:
-        // far end of the top band: light left of the end diagonal,
-        // dark sliver, transparent beyond
+    case 2:
+        // far end: light left of the end diagonal, dark sliver,
+        // transparent beyond
         fillPoly(tile, { diag(0.f, 0.f), diag(fx(d), 0.f),
-                         diag(fx(w), fx(h)), diag(0.f, fx(h)) },
+                         diag(fx(d + s), fx(h)), diag(0.f, fx(h)) },
                  params.topColor);
         fillPoly(tile, seam, params.sideColor);
-        break;
-    case FrontStart:
-        // near end of the front band: dark side face right of the
-        // end diagonal, transparent left of it
-        fillPoly(tile, { diag(fx(d), 0.f), diag(fx(w), 0.f),
-                         diag(fx(w), fx(h)) }, params.sideColor);
-        break;
-    case FrontFull:
-        fillRect(tile, 0, 0, w - 1, h - 1, params.frontColor);
         break;
     default:
         break;
@@ -173,14 +275,15 @@ sf::Image
 PerspectiveTileGenerator::renderTileset(const Params& params)
 {
     const Geometry g = computeGeometry(params);
+    const int count = kitColumnCount(params);
     sf::Image tileset{ sf::Vector2u{
-                           static_cast<unsigned>(g.width * VariantCount),
+                           static_cast<unsigned>(g.width * count),
                            static_cast<unsigned>(g.height) },
                        sf::Color::Transparent };
     sf::Image tile{ sf::Vector2u{ static_cast<unsigned>(g.width),
                                    static_cast<unsigned>(g.height) },
                     sf::Color::Transparent };
-    for (int col = 0; col < VariantCount; ++col)
+    for (int col = 0; col < count; ++col)
     {
         tile = sf::Image{ sf::Vector2u{ static_cast<unsigned>(g.width),
                                         static_cast<unsigned>(g.height) },
@@ -236,9 +339,11 @@ PerspectiveTileGenerator::generate(const Params& params,
     {
         return false;
     }
-    fmt::print("PerspectiveTiles: generated plate kit '{}' (9 tiles of "
-               "{}x{}, angle {} deg).\n",
-               params.tilesetId, params.tileWidthPx, params.tileHeightPx,
+    const Geometry g = computeGeometry(params);
+    fmt::print("PerspectiveTiles: generated plate kit '{}' ({} tiles of "
+               "{}x{}, depth {} px = {} rows, angle {} deg).\n",
+               params.tilesetId, kitColumnCount(params),
+               params.tileWidthPx, params.tileHeightPx, g.depth, g.topRows,
                params.angleDeg);
     return true;
 }

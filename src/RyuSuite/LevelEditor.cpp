@@ -1706,6 +1706,7 @@ Editor::saveEditorSettings()
         {"id", mPerspectiveParams.tilesetId},
         {"tileWidth", mPerspectiveParams.tileWidthPx},
         {"tileHeight", mPerspectiveParams.tileHeightPx},
+        {"depth", mPerspectiveParams.depthPx},
         {"angle", mPerspectiveParams.angleDeg},
         {"autoGenerate", mPerspectiveAutoGenerate},
         {"top", nlohmann::json::array(
@@ -1760,6 +1761,8 @@ Editor::loadEditorSettings()
                 perspective.value("tileWidth", 50), 8, 512);
             mPerspectiveParams.tileHeightPx = std::clamp(
                 perspective.value("tileHeight", 10), 2, 512);
+            mPerspectiveParams.depthPx = std::clamp(
+                perspective.value("depth", 10), 1, 4096);
             mPerspectiveParams.angleDeg = std::clamp(
                 perspective.value("angle", 26.57f), 5.f, 85.f);
             mPerspectiveAutoGenerate
@@ -2085,44 +2088,56 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
     mTileStrokePlacedParams.clear();
 
     // plate region: columns anchor..current (at least 2 cells so the
-    // plate has both ends), top band row = the upper of the two rows
+    // plate has both ends); the top band spans k = depth/H rows
+    // starting at the upper of the two rows, the front band follows
     const int colFrom = std::min(mPlateStrokeAnchorCell.x, currentCell.x);
     const int colTo = std::max(colFrom + 1,
         std::max(mPlateStrokeAnchorCell.x, currentCell.x));
     const int topRow = std::min(mPlateStrokeAnchorCell.y, currentCell.y);
-
-    using V = RyuSuite::PerspectiveTileGenerator::Variant;
-    const auto topVariant = [&](int col) -> int
+    const RyuSuite::PerspectiveTileGenerator::Geometry geom
+        = RyuSuite::PerspectiveTileGenerator::computeGeometry(
+            mPerspectiveParams);
+    const int k = geom.topRows;
+    const auto& P = mPerspectiveParams;
+    using PTG = RyuSuite::PerspectiveTileGenerator;
+    const auto topVariant = [&](int col, int row) -> int
     {
+        // band row counted from the band bottom
+        const int r = (topRow + k - 1) - row;
         if (mPlatePaintRightLean)
         {
-            return col == colFrom ? V::TopEndM
-                : col == colTo ? V::TopStartM : V::TopFullM;
+            return col == colFrom ? PTG::topEndMIndex(P, r)
+                : col == colTo ? PTG::topStartMIndex(P, r)
+                               : PTG::topFullMIndex(P, r);
         }
-        return col == colFrom ? V::TopStart
-            : col == colTo ? V::TopEnd : V::TopFull;
+        return col == colFrom ? PTG::topStartIndex(P, r)
+            : col == colTo ? PTG::topEndIndex(P, r)
+                           : PTG::topFullIndex(P, r);
     };
     const auto frontVariant = [&](int col) -> int
     {
         if (mPlatePaintRightLean)
         {
-            return col == colTo ? V::FrontStartM : V::FrontFull;
+            return col == colTo ? PTG::frontStartMIndex(P)
+                                : PTG::frontFullIndex(P);
         }
-        return col == colFrom ? V::FrontStart : V::FrontFull;
+        return col == colFrom ? PTG::frontStartIndex(P)
+                              : PTG::frontFullIndex(P);
     };
 
-    // place the two band rows; placeTileAt reads the brush buffer, so
+    // place the band rows; placeTileAt reads the brush buffer, so
     // route each cell through its own kit tile via col/row
     const int savedCol = mEditTileCol;
     const int savedRow = mEditTileRow;
     const std::string savedTexture = mEditTextureId;
     mEditTextureId = tilesetId;
-    mEditTileRow = 0;
     for (int col = colFrom; col <= colTo; ++col)
     {
-        for (int row = topRow; row <= topRow + 1; ++row)
+        for (int row = topRow; row <= topRow + k; ++row)
         {
-            mEditTileCol = row == topRow ? topVariant(col) : frontVariant(col);
+            mEditTileCol = row < topRow + k
+                ? topVariant(col, row) : frontVariant(col);
+            mEditTileRow = 0;
             placeTileAt(tileCellCenterPx({ col, row }));
         }
     }
@@ -2590,6 +2605,18 @@ Editor::drawPerspectiveTilesWindow()
             = std::clamp(mPerspectiveParams.tileHeightPx, 2, 256);
         changed = true;
     }
+    if (ImGui::InputInt("Depth px (top band)", &mPerspectiveParams.depthPx, 2))
+    {
+        mPerspectiveParams.depthPx
+            = std::clamp(mPerspectiveParams.depthPx, 1, 4096);
+        changed = true;
+    }
+    {
+        const auto g = RyuSuite::PerspectiveTileGenerator::computeGeometry(
+            mPerspectiveParams);
+        ImGui::TextDisabled("effective depth: %d px = %d grid rows",
+                            g.depth, g.topRows);
+    }
     if (ImGui::SliderFloat("Angle (diagonal slope)", &mPerspectiveParams.angleDeg, 5.f,
                            85.f, "%.0f deg"))
     {
@@ -2738,13 +2765,11 @@ Editor::drawPerspectiveTilesWindow()
     }
 
     ImGui::Spacing();
-    ImGui::TextDisabled("9-tile plate kit (1x9): top band = cols");
-    ImGui::TextDisabled("0 topStart, 1 topFull(+seam), 2 topEnd;");
-    ImGui::TextDisabled("front band = col 3 frontStart (side face),");
-    ImGui::TextDisabled("col 4 frontFull; cols 5-8 = flipped 0-3.");
-    ImGui::TextDisabled("Sheared left: top [0][1]..[2], front [3][4]..");
-    ImGui::TextDisabled("[4]; sheared right: top [7][6]..[5], front");
-    ImGui::TextDisabled("[4]..[4][8]. 26.57 deg -> shear 2x height.");
+    ImGui::TextDisabled("kit (6k+3 tiles, k = depth rows): cols");
+    ImGui::TextDisabled("3r/3r+1/3r+2 = band row r start/full/end;");
+    ImGui::TextDisabled("then frontStart, frontFull, mirrored top");
+    ImGui::TextDisabled("tiles, frontStartM. Plate paint mode");
+    ImGui::TextDisabled("places them automatically per drag.");
     if (not mPerspectiveSnapshotId.empty())
     {
         ImGui::TextDisabled("last snapshot: %s",

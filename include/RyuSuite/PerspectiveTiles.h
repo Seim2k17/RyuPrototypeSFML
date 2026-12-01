@@ -2,33 +2,35 @@
  * Procedural perspective plate kit for the level editor (F3).
  *
  * Implements the reference example image: a Prince-of-Persia plate
- * is an oblique-projection box on TWO grid rows - the light TOP band
- * (the box top face) above the FRONT band (the box front face, its
- * row height = the plate thickness). The top face is sheared
- * horizontally by S = cell height / tan(angle) (26.57 deg -> S = 2*H,
- * 45 deg -> S = H); the SIDE face shows as dark triangles at the
- * near end of both bands plus thin diagonal seams on the top face at
- * each cell boundary. All diagonals run parallel, from (W-S,0) down
- * to (W,H) inside a cell. Backgrounds are transparent.
+ * is an oblique-projection box on TWO grid bands - the light TOP
+ * band (the box top face, its height = the plate DEPTH, a separate
+ * pixel parameter that is rounded to whole grid rows: depth = k
+ * rows) above the FRONT band (the box front face, 1 row = the plate
+ * thickness). The top face is sheared horizontally by
+ * S = cell height / tan(angle) PER ROW (26.57 deg -> 2*H per row,
+ * 45 deg -> H), so across the whole k-row band the total shear is
+ * depth / tan(angle). The SIDE face shows as dark regions at the
+ * near end of both bands plus thin diagonal seams on the top face
+ * at each cell boundary; all diagonals are parallel and rise at
+ * the perspective angle. Backgrounds are transparent.
  *
- * Kit layout (1 row x 9 columns, cell = tile size):
- * - col 0 TopStart: near end of the top band: transparent left of
- *           x=W-S, dark side triangle left of the end diagonal,
- *           light top right of it
- * - col 1 TopFull: fully light top cell with a dark seam strip along
- *           the next cell-boundary diagonal
- * - col 2 TopEnd: far end of the top band: light left of the end
- *           diagonal, dark sliver, transparent beyond
- * - col 3 FrontStart: near end of the front band: dark side triangle
- *           right of the end diagonal, transparent left of it
- * - col 4 FrontFull: fully filled front cell (direction neutral)
- * - col 5-8: horizontally mirrored 0/1/2/3 for the flipped
- *           perspective direction
+ * Kit layout (1 row of 6k+3 columns, cell = tile size, k = top
+ * band rows): with r = top band row counted from the band BOTTOM
+ * (r=0 adjacent to the front band):
+ *   cols 3r+0/3r+1/3r+2 = Start/Full/End tile of band row r
+ *   col  3k     = FrontStart (dark side triangle at the near end)
+ *   col  3k+1   = FrontFull
+ *   cols 3k+2 + 3r + kind = mirrored top tiles (flipped direction)
+ *   col  6k+2   = FrontStartM
+ * FrontFull is direction neutral.
  *
  * Plate assembly (perspective sheared LEFT, as in the example):
- *   top row:   [0][1][1]...[2]
- *   front row: [3][4][4]...[4]   (same columns)
- * Sheared RIGHT: top [7][6]...[5], front [4]...[4][8].
+ *   top band rows (topmost first): [End_{k-1}][Full_{k-1}] ...
+ *     [Start_0 ... End_0]
+ *   front band row:                 [FrontStart][FrontFull]...
+ * Sheared RIGHT: mirrored kit (start/end swapped, FrontStartM at
+ * the far end). The editor's plate paint mode places these
+ * automatically.
  *
  * @author: Simon Nguyen
  * @date: 04/25/2025
@@ -51,13 +53,18 @@ class PerspectiveTileGenerator
   public:
     struct Params
     {
-        /// pixel size of one grid cell (= both bands' row height; the
-        /// front band's height is the plate THICKNESS)
+        /// pixel size of one grid cell (= the front band's row
+        /// height = the plate THICKNESS)
         int tileWidthPx = 50;
         int tileHeightPx = 10;
+        /// plate DEPTH in px (the top band's total height): rounded
+        /// to whole grid rows, so the top band spans
+        /// k = depth / tileHeight rows (1..k); the effective depth
+        /// is k * tileHeight
+        int depthPx = 10;
         /// perspective angle in degrees (5..85); the top-face shear
-        /// is S = cell height / tan(angle) (26.57 deg -> S = 2*H,
-        /// 45 deg -> S = H)
+        /// is S = cell height / tan(angle) per row (26.57 deg ->
+        /// S = 2*H, 45 deg -> S = H)
         float angleDeg = 26.57f;
         /// colours: light top surface, front face, dark side face
         sf::Color topColor{ 212, 190, 205 };
@@ -67,39 +74,44 @@ class PerspectiveTileGenerator
         std::string tilesetId = "perspective_plate";
     };
 
-    /// tileset column indices (see class comment)
-    enum Variant {
-        TopStart = 0,
-        TopFull = 1,
-        TopEnd = 2,
-        FrontStart = 3,
-        FrontFull = 4,
-        TopStartM = 5,
-        TopFullM = 6,
-        TopEndM = 7,
-        FrontStartM = 8,
-        VariantCount = 9
-    };
-
-    /// geometry of one parameter set: cell size + diagonal shear
+    /// geometry of one parameter set: cell size, shear, band rows
     struct Geometry
     {
         int width = 0;
         int height = 0;
-        /// horizontal run of the perspective diagonals across one
+        /// horizontal run of the perspective diagonals across ONE
         /// cell height (clamped to the cell width)
         int shear = 0;
         /// width of the dark seam strips on the top face
         int seamWidth = 1;
+        /// top band rows (effective depth / tile height)
+        int topRows = 1;
+        /// effective plate depth in px (topRows * height)
+        int depth = 0;
     };
 
     static Geometry computeGeometry(const Params& params);
 
-    /// renders one variant tile into \p tile (transparent background)
+    /// kit column count of one parameter set (6*topRows + 3)
+    static int kitColumnCount(const Params& params);
+
+    /// kit column indices (see class comment)
+    static int topStartIndex(const Params& params, int rowFromBottom);
+    static int topFullIndex(const Params& params, int rowFromBottom);
+    static int topEndIndex(const Params& params, int rowFromBottom);
+    static int frontStartIndex(const Params& params);
+    static int frontFullIndex(const Params& params);
+    static int topStartMIndex(const Params& params, int rowFromBottom);
+    static int topFullMIndex(const Params& params, int rowFromBottom);
+    static int topEndMIndex(const Params& params, int rowFromBottom);
+    static int frontStartMIndex(const Params& params);
+
+    /// renders one variant tile into \p tile (transparent
+    /// background); \p variant indexes the kit columns
     static void renderTile(sf::Image& tile, const Params& params,
                            int variant);
 
-    /// renders the whole 1x9 kit image from \p params
+    /// renders the whole kit image from \p params
     static sf::Image renderTileset(const Params& params);
 
     /// renders the kit and writes it + its json sidecar into
