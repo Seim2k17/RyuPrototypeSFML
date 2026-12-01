@@ -376,6 +376,7 @@ Editor::deleteSelectedObjects()
         pushUndoEntry(entry);
     }
     mMultiSelectedIndices.clear();
+    mMultiSelectAnchorIndex = -1;
     // rows shifted around by the removals: drop the focus instead of
     // pointing edit buffers at a different object than before
     mSelectedIndex = -1;
@@ -4518,7 +4519,10 @@ Editor::createEditorWidgets(bool *p_open)
                               ImVec4(1.f, 0.55f, 0.f, 0.7f));
         ImGui::PushStyleColor(ImGuiCol_HeaderActive,
                               ImVec4(1.f, 0.55f, 0.f, 0.85f));
-        if (ImGui::BeginChild("Objects", ImVec2(0, 200), true))
+        // height resizable by dragging the bottom border (size persists in
+// imgui.ini, 200 px is the first-use default)
+if (ImGui::BeginChild("Objects", ImVec2(0, 200),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY))
         {
             // MAIN CHARACTER pseudo-entry: selecting it moves the character
             // via the usual positioning/drag mechanisms
@@ -4570,11 +4574,31 @@ Editor::createEditorWidgets(bool *p_open)
                                        mSelectedIndex == i
                                            or inMultiSelection))
                 {
-                    if (ImGui::GetIO().KeyShift
-                        or ImGui::GetIO().KeyCtrl)
+                    if (ImGui::GetIO().KeyShift)
                     {
-                        // shift/ctrl-click toggles the row in the
-                        // multi-selection (DEL removes every selected row)
+                        // shift-click selects the whole RANGE between the
+                        // anchor row (the last plain click) and the clicked
+                        // row; repeated shift-clicks move the range end
+                        // while the anchor stays put (DEL removes every
+                        // selected row)
+                        if (mMultiSelectAnchorIndex < 0)
+                        {
+                            mMultiSelectAnchorIndex = i;
+                        }
+                        const int from = std::min(mMultiSelectAnchorIndex,
+                                                  i);
+                        const int to = std::max(mMultiSelectAnchorIndex, i);
+                        mMultiSelectedIndices.clear();
+                        for (int r = from; r <= to; ++r)
+                        {
+                            mMultiSelectedIndices.push_back(r);
+                        }
+                        syncMultiSelectionHighlight();
+                    }
+                    else if (ImGui::GetIO().KeyCtrl)
+                    {
+                        // ctrl-click toggles the single row in the
+                        // multi-selection
                         if (inMultiSelection)
                         {
                             mMultiSelectedIndices.erase(
@@ -4599,13 +4623,16 @@ Editor::createEditorWidgets(bool *p_open)
                         mLastSelectedIndex = -1;
                         mSelectedBodyId = b2_nullBodyId;
                         mMultiSelectedIndices.clear();
+                        mMultiSelectAnchorIndex = -1;
                         mWorld->setSelectedHighlight(b2_nullBodyId);
                         syncMultiSelectionHighlight();
                     }
                     else
                     {
                         // plain click on another row: single selection
+                        // (and the new anchor for later shift-click ranges)
                         mMultiSelectedIndices.clear();
+                        mMultiSelectAnchorIndex = i;
                         syncMultiSelectionHighlight();
                         mSelectedIndex = i;
                         mMainCharRowSelected = false;

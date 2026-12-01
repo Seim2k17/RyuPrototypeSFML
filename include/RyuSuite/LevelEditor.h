@@ -405,6 +405,9 @@ class Editor
     /// shift-click rows of the object list (Indices ascending); empty = none,
     /// a plain click clears it again
     std::vector<int> mMultiSelectedIndices;
+    /// anchor row of shift-click range selections (the last plain
+    /// click); shift-click selects anchor..clicked row
+    int mMultiSelectAnchorIndex{ -1 };
     /// scrolls the object list to the selected row on the next list pass
     /// (set when the selection was changed from the scene view / arrows)
     bool mScrollListToSelection;
