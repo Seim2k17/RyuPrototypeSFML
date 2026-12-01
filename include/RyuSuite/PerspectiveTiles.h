@@ -62,9 +62,11 @@ class PerspectiveTileGenerator
         /// k = depth / tileHeight rows (1..k); the effective depth
         /// is k * tileHeight
         int depthPx = 10;
-        /// perspective angle in degrees (5..85); the top-face shear
-        /// is S = cell height / tan(angle) per row (26.57 deg ->
-        /// S = 2*H, 45 deg -> S = H)
+        /// perspective angle in degrees (5..175): < 90 shears left,
+        /// exactly 90 = flat block facade (no shear), > 90 shears
+        /// RIGHT (mirrored content); the shear is
+        /// S = cell height / tan(angle) per row (26.57 deg -> 2*H,
+        /// 45 deg -> H)
         float angleDeg = 26.57f;
         /// colours: light top surface, front face, dark side face
         sf::Color topColor{ 212, 190, 205 };

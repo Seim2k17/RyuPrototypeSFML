@@ -229,7 +229,7 @@ Renderer::drawGridOverlay()
 
     const float cellW = mGridCellSizePx.x;
     const float cellH = mGridCellSizePx.y;
-    if (cellW < 4.f || cellH < 4.f) { return; }
+    if (cellW < 2.f || cellH < 2.f) { return; }
 
     // vertical + horizontal lines over the whole world bounds, drawn after
     // the scene graph so the grid stays visible in the foreground

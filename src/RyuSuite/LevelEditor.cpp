@@ -1764,7 +1764,7 @@ Editor::loadEditorSettings()
             mPerspectiveParams.depthPx = std::clamp(
                 perspective.value("depth", 10), 1, 4096);
             mPerspectiveParams.angleDeg = std::clamp(
-                perspective.value("angle", 26.57f), 5.f, 85.f);
+                perspective.value("angle", 26.57f), 5.f, 175.f);
             mPerspectiveAutoGenerate
                 = perspective.value("autoGenerate", false);
             const auto loadColor = [](const nlohmann::json& json,
@@ -2087,12 +2087,10 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
     indices.clear();
     mTileStrokePlacedParams.clear();
 
-    // plate region: columns anchor..current (at least 2 cells so the
-    // plate has both ends); the top band spans k = depth/H rows
-    // starting at the upper of the two rows, the front band follows
-    const int colFrom = std::min(mPlateStrokeAnchorCell.x, currentCell.x);
-    const int colTo = std::max(colFrom + 1,
-        std::max(mPlateStrokeAnchorCell.x, currentCell.x));
+    // the ANCHOR cell always paints the MIDDLE of the plate: the
+    // start tile sits one cell before it (dragging right) resp. the
+    // plate grows one cell past it (dragging left) - so the visible
+    // plate begins right under the cursor, not one cell beside it
     const int topRow = std::min(mPlateStrokeAnchorCell.y, currentCell.y);
     const RyuSuite::PerspectiveTileGenerator::Geometry geom
         = RyuSuite::PerspectiveTileGenerator::computeGeometry(
@@ -2100,29 +2098,59 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
     const int k = geom.topRows;
     const auto& P = mPerspectiveParams;
     using PTG = RyuSuite::PerspectiveTileGenerator;
+    // direction: the radio button, and an angle > 90 deg ALSO shears
+    // right; the flipped tile content (angle > 90) inverts which kit
+    // columns render which direction
+    const bool flip = geom.shear < 0;
+    const bool visRight = mPlatePaintRightLean or flip;
+    const bool baseCols = (visRight == flip);
+    int colFrom;
+    int colTo;
+    if (currentCell.x >= mPlateStrokeAnchorCell.x)
+    {
+        // dragging right: the start tile sits one cell LEFT of the
+        // anchor (visually left shearing) resp. the plate grows one
+        // cell past the anchor (visually right shearing), so the
+        // anchor cell is always a middle piece
+        colFrom = mPlateStrokeAnchorCell.x - 1;
+        colTo = std::max(currentCell.x,
+                         mPlateStrokeAnchorCell.x + (visRight ? 1 : 0));
+    }
+    else
+    {
+        colFrom = currentCell.x;
+        colTo = mPlateStrokeAnchorCell.x + 1;
+    }
+    colFrom = std::max(colFrom, 0);
+    colTo = std::max(colTo, colFrom + 1);
     const auto topVariant = [&](int col, int row) -> int
     {
         // band row counted from the band bottom
         const int r = (topRow + k - 1) - row;
-        if (mPlatePaintRightLean)
+        const int startCol = visRight ? colTo : colFrom;
+        const int endCol = visRight ? colFrom : colTo;
+        if (col == startCol)
         {
-            return col == colFrom ? PTG::topEndMIndex(P, r)
-                : col == colTo ? PTG::topStartMIndex(P, r)
-                               : PTG::topFullMIndex(P, r);
+            return baseCols ? PTG::topStartIndex(P, r)
+                             : PTG::topStartMIndex(P, r);
         }
-        return col == colFrom ? PTG::topStartIndex(P, r)
-            : col == colTo ? PTG::topEndIndex(P, r)
-                           : PTG::topFullIndex(P, r);
+        if (col == endCol)
+        {
+            return baseCols ? PTG::topEndIndex(P, r)
+                            : PTG::topEndMIndex(P, r);
+        }
+        return baseCols ? PTG::topFullIndex(P, r)
+                        : PTG::topFullMIndex(P, r);
     };
     const auto frontVariant = [&](int col) -> int
     {
-        if (mPlatePaintRightLean)
+        const int startCol = visRight ? colTo : colFrom;
+        if (col == startCol)
         {
-            return col == colTo ? PTG::frontStartMIndex(P)
-                                : PTG::frontFullIndex(P);
+            return baseCols ? PTG::frontStartIndex(P)
+                            : PTG::frontStartMIndex(P);
         }
-        return col == colFrom ? PTG::frontStartIndex(P)
-                              : PTG::frontFullIndex(P);
+        return PTG::frontFullIndex(P);
     };
 
     // place the band rows; placeTileAt reads the brush buffer, so
@@ -2618,10 +2646,11 @@ Editor::drawPerspectiveTilesWindow()
                             g.depth, g.topRows);
     }
     if (ImGui::SliderFloat("Angle (diagonal slope)", &mPerspectiveParams.angleDeg, 5.f,
-                           85.f, "%.0f deg"))
+                           175.f, "%.0f deg"))
     {
         changed = true;
     }
+    ImGui::TextDisabled("90 deg = flat facade; > 90 deg shears right");
 
     auto colorEdit = [](const char* label, sf::Color& color) -> bool
     {

@@ -90,16 +90,32 @@ PerspectiveTileGenerator::computeGeometry(const Params& params)
     Geometry g;
     g.width = std::max(4, params.tileWidthPx);
     g.height = std::max(2, params.tileHeightPx);
-    const float rad = std::clamp(params.angleDeg, 5.f, 85.f)
+    // angle 5..175 deg: < 90 shears left, exactly 90 is a flat
+    // facade (shear 0), > 90 shears RIGHT (negative shear = the
+    // tile content is mirrored, slope of 180-angle)
+    const float rad = std::clamp(params.angleDeg, 5.f, 175.f)
         * 3.14159265358979f / 180.f;
-    g.shear = std::clamp(
-        static_cast<int>(std::lround(
-            static_cast<float>(g.height) / std::tan(rad))),
-        1, g.width - 2);
-    g.seamWidth = std::clamp((g.shear + 4) / 8, 1, g.width / 4);
+    const float tan = std::tan(rad);
+    if (std::abs(tan) < 1e-3f)
+    {
+        g.shear = 0; // 90 deg: no shear, plain block facade
+    }
+    else
+    {
+        g.shear = std::clamp(
+            static_cast<int>(std::lround(
+                static_cast<float>(g.height) / tan)),
+            -(g.width - 2), g.width - 2);
+    }
+    const int sAbs = std::abs(g.shear);
+    g.seamWidth = sAbs == 0
+        ? 0
+        : std::clamp((sAbs + 4) / 8, 1, g.width / 4);
     // plate depth -> top band rows (rounded); the band's silhouette
     // needs k*shear inside the cell: k <= (w-1)/shear
-    const int maxRows = std::max(1, (g.width - 1) / g.shear);
+    const int maxRows = sAbs == 0
+        ? 64 // flat facade: depth is only limited by sense
+        : std::max(1, (g.width - 1) / sAbs);
     g.topRows = std::clamp(
         (std::max(2, params.depthPx) + g.height / 2) / g.height,
         1, maxRows);
@@ -182,10 +198,14 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     const Geometry g = computeGeometry(params);
     const int w = g.width;
     const int h = g.height;
-    const int s = g.shear;
+    const int s = std::abs(g.shear);
     const int sw = g.seamWidth;
     const int k = g.topRows;
     const auto fx = [&](float x) { return static_cast<float>(x); };
+    // angle > 90 deg: negative shear = the whole kit content is
+    // mirrored (shear direction flips); exactly 90 deg: flat facade
+    const bool flip = g.shear < 0;
+    const bool flat = s == 0;
 
     // kit layout: cols 0..3k-1 = top tiles of band row r (from the
     // band bottom, r = variant/3), 3k/3k+1 = FrontStart/FrontFull,
@@ -203,6 +223,7 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
         mirror = true;
         base = variant - (colBase + 2);
     }
+    mirror = (mirror != flip);
 
     // maps a point to the (possibly mirrored) tile; the box's
     // perspective diagonals rise at the angle with slope s/h
@@ -214,7 +235,7 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     if (base >= colBase)
     {
         // front band tiles
-        if (base == colBase)
+        if (base == colBase and not flat)
         {
             // near end of the front band: dark side face right of
             // the end diagonal, transparent left of it
@@ -225,6 +246,13 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
         {
             fillRect(tile, 0, 0, w - 1, h - 1, params.frontColor);
         }
+        return;
+    }
+
+    if (flat)
+    {
+        // 90 deg: plain facade, every top tile is a full fill
+        fillRect(tile, 0, 0, w - 1, h - 1, params.topColor);
         return;
     }
 
