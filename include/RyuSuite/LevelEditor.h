@@ -213,6 +213,20 @@ class Editor
     /// id of the last saved permanent snapshot (frozen tileset copy)
     std::string mPerspectiveSnapshotId;
 
+    /// plate paint mode: a TilePlacer drag paints a WHOLE perspective
+    /// plate (top band + front band) - the tool picks the correct kit
+    /// tile for every cell of the dragged region (ends, seams, front)
+    bool mPlatePaintActive{false};
+    /// perspective direction of plate painting: sheared right = the
+    /// mirrored kit (cols 5-8), sheared left = cols 0-4
+    bool mPlatePaintRightLean{false};
+    /// grid cell the plate stroke started in (top band anchor)
+    sf::Vector2i mPlateStrokeAnchorCell{0, 0};
+    /// repaints the plate of the current stroke (anchor cell .. \p
+    /// currentCell) with the correct kit tiles; erases the tiles the
+    /// stroke placed so far first, so the plate follows the drag live
+    void paintPlateForStroke(const sf::Vector2i& currentCell);
+
     /// optional persistence hook (see setLayoutSaveHook)
     std::function<void()> mLayoutSaveHook;
 

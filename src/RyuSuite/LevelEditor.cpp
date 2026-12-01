@@ -1937,6 +1937,14 @@ Editor::beginTileStroke(bool erase, const sf::Vector2f& posPx)
     mTileStrokeIndices.clear();
     mTileStrokePlacedParams.clear();
     mTileStrokeRemoved.clear();
+    if (mPlatePaintActive and not erase)
+    {
+        // plate paint: the drag spans whole columns and paints both
+        // band rows with the correct kit tiles; no per-cell painting
+        mPlateStrokeAnchorCell = tileCellAt(posPx);
+        paintPlateForStroke(mPlateStrokeAnchorCell);
+        return;
+    }
     updateTileStroke(posPx);
 }
 
@@ -1944,6 +1952,11 @@ void
 Editor::updateTileStroke(const sf::Vector2f& posPx)
 {
     if (not mTileStrokeActive) { return; }
+    if (mPlatePaintActive and not mTileStrokeErase)
+    {
+        paintPlateForStroke(tileCellAt(posPx));
+        return;
+    }
     const auto paint = [this](const sf::Vector2f& pos)
     {
         const sf::Vector2f center = tileCellCenterPx(tileCellAt(pos));
@@ -2050,6 +2063,72 @@ Editor::placeTileAt(const sf::Vector2f& cellCenterPx)
     auto& objects = mWorld->getSceneObjects().at(level);
     mTileStrokePlacedParams.push_back(added);
     mTileStrokeIndices.push_back(static_cast<int>(objects.size()) - 1);
+}
+
+void
+Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
+{
+    if (mWorld == nullptr) { return; }
+    const std::string tilesetId = mPerspectiveParams.tilesetId;
+    auto& registry = mWorld->getTextureRegistry();
+    if (registry.tileset(tilesetId) == nullptr) { return; }
+
+    // drop the tiles this stroke placed so far (descending keeps the
+    // earlier recorded indices valid); the plate follows the drag live
+    const ELevel level = mWorld->getActiveLevel();
+    auto& indices = mTileStrokeIndices;
+    for (auto it = indices.rbegin(); it != indices.rend(); ++it)
+    {
+        removeSceneObjectAtIndex(level, *it);
+    }
+    indices.clear();
+    mTileStrokePlacedParams.clear();
+
+    // plate region: columns anchor..current (at least 2 cells so the
+    // plate has both ends), top band row = the upper of the two rows
+    const int colFrom = std::min(mPlateStrokeAnchorCell.x, currentCell.x);
+    const int colTo = std::max(colFrom + 1,
+        std::max(mPlateStrokeAnchorCell.x, currentCell.x));
+    const int topRow = std::min(mPlateStrokeAnchorCell.y, currentCell.y);
+
+    using V = RyuSuite::PerspectiveTileGenerator::Variant;
+    const auto topVariant = [&](int col) -> int
+    {
+        if (mPlatePaintRightLean)
+        {
+            return col == colFrom ? V::TopEndM
+                : col == colTo ? V::TopStartM : V::TopFullM;
+        }
+        return col == colFrom ? V::TopStart
+            : col == colTo ? V::TopEnd : V::TopFull;
+    };
+    const auto frontVariant = [&](int col) -> int
+    {
+        if (mPlatePaintRightLean)
+        {
+            return col == colTo ? V::FrontStartM : V::FrontFull;
+        }
+        return col == colFrom ? V::FrontStart : V::FrontFull;
+    };
+
+    // place the two band rows; placeTileAt reads the brush buffer, so
+    // route each cell through its own kit tile via col/row
+    const int savedCol = mEditTileCol;
+    const int savedRow = mEditTileRow;
+    const std::string savedTexture = mEditTextureId;
+    mEditTextureId = tilesetId;
+    mEditTileRow = 0;
+    for (int col = colFrom; col <= colTo; ++col)
+    {
+        for (int row = topRow; row <= topRow + 1; ++row)
+        {
+            mEditTileCol = row == topRow ? topVariant(col) : frontVariant(col);
+            placeTileAt(tileCellCenterPx({ col, row }));
+        }
+    }
+    mEditTextureId = savedTexture;
+    mEditTileCol = savedCol;
+    mEditTileRow = savedRow;
 }
 
 void
@@ -2544,6 +2623,53 @@ Editor::drawPerspectiveTilesWindow()
                       ImVec2(-FLT_MIN, 0.f)))
     {
         generatePerspectiveTileset();
+    }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::TextDisabled("Plate paint: drag in the level to paint a whole");
+    ImGui::TextDisabled("plate - the tool picks the right kit tile for");
+    ImGui::TextDisabled("every cell (ends, seams, top + front band).");
+    const bool plateAvailable
+        = mWorld != nullptr
+        and mWorld->getTextureRegistry().tileset(
+              mPerspectiveParams.tilesetId) != nullptr;
+    if (not plateAvailable)
+    {
+        ImGui::BeginDisabled(true);
+    }
+    if (ImGui::Checkbox("Plate paint mode", &mPlatePaintActive))
+    {
+        if (mPlatePaintActive)
+        {
+            if (not plateAvailable)
+            {
+                // generate first so the brush has a tileset to paint
+                generatePerspectiveTileset();
+            }
+            // paint with this kit: brush = tileset col 0, tool = placer
+            mEditTextureId = mPerspectiveParams.tilesetId;
+            mEditTileCol = 0;
+            mEditTileRow = 0;
+            switchTool(Tool::TilePlacer);
+            syncTileGridToBrush();
+        }
+    }
+    if (ImGui::RadioButton("Sheared left##plate",
+                           not mPlatePaintRightLean))
+    {
+        mPlatePaintRightLean = false;
+    }
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Sheared right##plate",
+                           mPlatePaintRightLean))
+    {
+        mPlatePaintRightLean = true;
+    }
+    if (not plateAvailable)
+    {
+        ImGui::EndDisabled();
+        ImGui::TextDisabled("generate the tileset to enable plate paint");
     }
 
     ImGui::Spacing();
