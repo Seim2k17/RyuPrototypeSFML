@@ -4570,10 +4570,11 @@ Editor::createEditorWidgets(bool *p_open)
                                        mSelectedIndex == i
                                            or inMultiSelection))
                 {
-                    if (ImGui::GetIO().KeyShift)
+                    if (ImGui::GetIO().KeyShift
+                        or ImGui::GetIO().KeyCtrl)
                     {
-                        // shift-click toggles the row in the multi-selection
-                        // (DEL removes every selected row)
+                        // shift/ctrl-click toggles the row in the
+                        // multi-selection (DEL removes every selected row)
                         if (inMultiSelection)
                         {
                             mMultiSelectedIndices.erase(
@@ -4676,7 +4677,14 @@ Editor::createEditorWidgets(bool *p_open)
         }
         drawObjectDetails(selected);
 
-        if (ImGui::Button("Delete object")) { deleteObject(); }
+        // deletes the shift/ctrl-click multi-selection when present,
+        // else the single selected row (DEL key does the same)
+        if (ImGui::Button(mMultiSelectedIndices.size() > 1
+                              ? "Delete objects"
+                              : "Delete object"))
+        {
+            deleteSelectedObjects();
+        }
         ImGui::SameLine();
         if (ImGui::Button("Reload level")) { switchLevel(mSelectedLevel); }
         ImGui::SameLine();
