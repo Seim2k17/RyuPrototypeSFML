@@ -74,6 +74,11 @@ class PerspectiveTileGenerator
         sf::Color sideColor{ 150, 88, 132 };
         /// tileset id (file stem in assets/scenes/tilesets/)
         std::string tilesetId = "perspective_plate";
+        /// collision defaults written into the sidecar: true = only a
+        /// thin walkable strip at the top face's top edge is solid
+        /// (classic PoP floor feel), the rest of the plate is
+        /// decoration; false = full-cell collision everywhere
+        bool thinWalkCollision = true;
     };
 
     /// geometry of one parameter set: cell size, shear, band rows

@@ -353,14 +353,35 @@ PerspectiveTileGenerator::generate(const Params& params,
         return false;
     }
 
-    // sidecar: uniform grid in the tile size, full-cell collision
-    // (refine per-tile with the tile collision editor when needed)
+    // sidecar: uniform grid in the tile size; collision defaults
+    // (thin walkable strip on the top band, decorative front band)
+    // can be refined per tile with the tile collision editor
+    const Geometry g = computeGeometry(params);
+    const int kitCols = kitColumnCount(params);
+    nlohmann::json tiles = nlohmann::json::object();
+    if (params.thinWalkCollision)
+    {
+        // solid strip at the very top of every top-band tile: the
+        // character walks on the plate's top edge, everything below
+        // (top band depth + front band) is intangible decoration
+        const int stripH = std::max(1, (g.height + 3) / 4);
+        for (int col = 0; col < kitCols; ++col)
+        {
+            const bool frontTile = col == 3 * g.topRows
+                or col == 3 * g.topRows + 1 or col == kitCols - 1;
+            tiles[fmt::format("{},0", col)] = frontTile
+                ? nlohmann::json{ { "collision", "none" } }
+                : nlohmann::json{ { "collision", "rect" },
+                                  { "rect", nlohmann::json::array(
+                                      { 0, 0, g.width, stripH }) } };
+        }
+    }
     const nlohmann::json json = {
         { "tileSize", nlohmann::json::array({ params.tileWidthPx,
                                               params.tileHeightPx }) },
         { "margin", 0 },
         { "spacing", 0 },
-        { "tiles", nlohmann::json::object() },
+        { "tiles", tiles },
     };
     {
         std::ofstream out(sidecar);
@@ -377,7 +398,6 @@ PerspectiveTileGenerator::generate(const Params& params,
     {
         return false;
     }
-    const Geometry g = computeGeometry(params);
     fmt::print("PerspectiveTiles: generated plate kit '{}' ({} tiles of "
                "{}x{}, depth {} px = {} rows, angle {} deg).\n",
                params.tilesetId, kitColumnCount(params),
@@ -410,6 +430,7 @@ PerspectiveTileGenerator::bakedTilesetId(const Params& params)
     mix(params.topColor.toInteger());
     mix(params.frontColor.toInteger());
     mix(params.sideColor.toInteger());
+    mix(params.thinWalkCollision ? 1u : 0u);
     return fmt::format("{}_{:08x}", params.tilesetId, hash);
 }
 

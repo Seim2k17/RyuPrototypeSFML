@@ -1719,7 +1719,8 @@ Editor::saveEditorSettings()
         {"side", nlohmann::json::array(
             { mPerspectiveParams.sideColor.r,
               mPerspectiveParams.sideColor.g,
-              mPerspectiveParams.sideColor.b })}};
+              mPerspectiveParams.sideColor.b })},
+        {"thinWalkCollision", mPerspectiveParams.thinWalkCollision}};
     oSet << settings.dump(2) << "\n";
     fmt::print("LevelEditor: saved editor-settings to {}\n",
                mSettingsPath);
@@ -1766,6 +1767,8 @@ Editor::loadEditorSettings()
                 perspective.value("depth", 10), 1, 4096);
             mPerspectiveParams.angleDeg = std::clamp(
                 perspective.value("angle", 26.57f), 5.f, 175.f);
+            mPerspectiveParams.thinWalkCollision
+                = perspective.value("thinWalkCollision", true);
             mPerspectiveAutoGenerate
                 = perspective.value("autoGenerate", false);
             const auto loadColor = [](const nlohmann::json& json,
@@ -2111,12 +2114,39 @@ void
 Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
 {
     if (mWorld == nullptr) { return; }
-    // painting always happens on the parameter-baked copy of the
-    // kit, never on the procedural working tileset
-    const std::string tilesetId = ensureBakedPerspectiveTileset();
-    if (tilesetId.empty()) { return; }
     auto& registry = mWorld->getTextureRegistry();
-    if (registry.tileset(tilesetId) == nullptr) { return; }
+
+    // a perspective KIT TILESET picked as the brush wins (e.g. a
+    // baked copy whose collision was customized in the tile
+    // collision editor): its own kit layout is used, so plates can
+    // be painted from any kit, not just the current parameters'
+    const auto kitRowsOf = [&](const std::string& id) -> int
+    {
+        const auto* info = registry.tileset(id);
+        const auto* texture = registry.texture(id);
+        if (info == nullptr or texture == nullptr) { return 0; }
+        if (info->tileWidth <= 0 or info->tileHeight <= 0) { return 0; }
+        const int cols = static_cast<int>(texture->getSize().x)
+            / info->tileWidth;
+        // perspective kit layout: 6k+3 columns
+        if (cols < 9 or (cols - 3) % 6 != 0) { return 0; }
+        return (cols - 3) / 6;
+    };
+    std::string tilesetId;
+    int k = 0;
+    if (not mEditTextureId.empty()
+        and mEditTextureId != mPerspectiveParams.tilesetId
+        and kitRowsOf(mEditTextureId) >= 1)
+    {
+        tilesetId = mEditTextureId;
+        k = kitRowsOf(mEditTextureId);
+    }
+    // else: paint with the parameter-baked copy of the current kit
+    if (tilesetId.empty())
+    {
+        tilesetId = ensureBakedPerspectiveTileset();
+        if (tilesetId.empty()) { return; }
+    }
 
     // drop the tiles this stroke placed so far (descending keeps the
     // earlier recorded indices valid); the plate follows the drag live
@@ -2134,16 +2164,18 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
     // plate grows one cell past it (dragging left) - so the visible
     // plate begins right under the cursor, not one cell beside it
     const int topRow = std::min(mPlateStrokeAnchorCell.y, currentCell.y);
-    const RyuSuite::PerspectiveTileGenerator::Geometry geom
-        = RyuSuite::PerspectiveTileGenerator::computeGeometry(
-            mPerspectiveParams);
-    const int k = geom.topRows;
     const auto& P = mPerspectiveParams;
     using PTG = RyuSuite::PerspectiveTileGenerator;
-    // direction: the radio button, and an angle > 90 deg ALSO shears
-    // right; the flipped tile content (angle > 90) inverts which kit
-    // columns render which direction
-    const bool flip = geom.shear < 0;
+    const RyuSuite::PerspectiveTileGenerator::Geometry geom
+        = PTG::computeGeometry(P);
+    if (k < 1) { k = geom.topRows; }
+    // direction: the radio button, and (only for the CURRENT
+    // parameters' baked kit) an angle > 90 deg ALSO shears right;
+    // the flipped tile content then inverts which kit columns
+    // render which direction. A foreign brush kit has fixed tiles,
+    // so there the radio button alone decides.
+    const bool flip = tilesetId == PTG::bakedTilesetId(P)
+        and geom.shear < 0;
     const bool visRight = mPlatePaintRightLean or flip;
     const bool baseCols = (visRight == flip);
     int colFrom;
@@ -2728,6 +2760,11 @@ Editor::drawPerspectiveTilesWindow()
         generatePerspectiveTileset();
     }
 
+    if (ImGui::Checkbox("Thin walkable collision (top strip)",
+                       &mPerspectiveParams.thinWalkCollision))
+    {
+        changed = true;
+    }
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::TextDisabled("Plate paint: drag in the level to paint a whole");
