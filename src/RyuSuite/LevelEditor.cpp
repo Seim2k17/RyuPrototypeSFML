@@ -1935,10 +1935,15 @@ Editor::beginTileStroke(bool erase, const sf::Vector2f& posPx)
                        "as the brush (texture picker).\n");
             return;
         }
-        // the procedural working tileset must never be painted
-        // with: redirect the brush to the parameter-baked copy so
-        // painted tiles stay stable when the params change later
-        if (mEditTextureId == mPerspectiveParams.tilesetId)
+        // the procedural working tileset must never be painted with
+        // in a plain tile stroke: redirect the brush to the
+        // parameter-baked copy so painted tiles stay stable when the
+        // params change later. Plate paint mode is exempt: it
+        // resolves the kit itself and the picked brush kit wins
+        // (also the working one, e.g. after customizing its sidecar
+        // collision in the tile collision editor).
+        if (mEditTextureId == mPerspectiveParams.tilesetId
+            and not mPlatePaintActive)
         {
             const std::string bakedId = ensureBakedPerspectiveTileset();
             if (not bakedId.empty())
@@ -2134,10 +2139,10 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
     };
     std::string tilesetId;
     int k = 0;
-    if (not mEditTextureId.empty()
-        and mEditTextureId != mPerspectiveParams.tilesetId
-        and kitRowsOf(mEditTextureId) >= 1)
+    if (not mEditTextureId.empty() and kitRowsOf(mEditTextureId) >= 1)
     {
+        // the picked brush kit wins - ANY kit, including the working
+        // tileset (whose sidecar collision may have been customized)
         tilesetId = mEditTextureId;
         k = kitRowsOf(mEditTextureId);
     }
@@ -2147,6 +2152,9 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
         tilesetId = ensureBakedPerspectiveTileset();
         if (tilesetId.empty()) { return; }
     }
+    fmt::print("LevelEditor: plate painted from kit '{}' ({} band rows, "
+               "brush '{}').\n",
+               tilesetId, k, mEditTextureId);
 
     // drop the tiles this stroke placed so far (descending keeps the
     // earlier recorded indices valid); the plate follows the drag live
