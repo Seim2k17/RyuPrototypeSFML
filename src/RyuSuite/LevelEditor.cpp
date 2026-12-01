@@ -1759,7 +1759,7 @@ Editor::loadEditorSettings()
             mPerspectiveParams.tileWidthPx = std::clamp(
                 perspective.value("tileWidth", 50), 8, 512);
             mPerspectiveParams.tileHeightPx = std::clamp(
-                perspective.value("tileHeight", 10), 4, 512);
+                perspective.value("tileHeight", 10), 2, 512);
             mPerspectiveParams.angleDeg = std::clamp(
                 perspective.value("angle", 26.57f), 5.f, 85.f);
             mPerspectiveAutoGenerate
@@ -2584,10 +2584,10 @@ Editor::drawPerspectiveTilesWindow()
             = std::clamp(mPerspectiveParams.tileWidthPx, 8, 512);
         changed = true;
     }
-    if (ImGui::InputInt("Tile height px", &mPerspectiveParams.tileHeightPx, 8))
+    if (ImGui::InputInt("Tile height px", &mPerspectiveParams.tileHeightPx, 2))
     {
         mPerspectiveParams.tileHeightPx
-            = std::clamp(mPerspectiveParams.tileHeightPx, 8, 256);
+            = std::clamp(mPerspectiveParams.tileHeightPx, 2, 256);
         changed = true;
     }
     if (ImGui::SliderFloat("Angle (diagonal slope)", &mPerspectiveParams.angleDeg, 5.f,

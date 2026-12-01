@@ -89,7 +89,7 @@ PerspectiveTileGenerator::computeGeometry(const Params& params)
 {
     Geometry g;
     g.width = std::max(4, params.tileWidthPx);
-    g.height = std::max(4, params.tileHeightPx);
+    g.height = std::max(2, params.tileHeightPx);
     const float rad = std::clamp(params.angleDeg, 5.f, 85.f)
         * 3.14159265358979f / 180.f;
     g.shear = std::clamp(
@@ -116,16 +116,18 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     const int base = mirror ? variant - TopStartM : variant;
 
     // maps a point to the (possibly mirrored) tile; the box's
-    // perspective diagonal runs from (s,0) down to (w,h)
+    // perspective end diagonal rises at the angle: it runs from
+    // (w-s,0) down to (w,h) (slope s/h = tan(angle))
     const auto diag = [&](float x, float y)
     {
         return sf::Vector2f{ mirror ? fx(w - x) : x, y };
     };
+    const int d = w - s; // x of the diagonal at the top edge
 
     // dark seam strip along the cell-boundary diagonal
-    // (s,0)->(w,h), seamWidth to its right
+    // (w-s,0)->(w,h), seamWidth to its right
     const std::vector<sf::Vector2f> seam = {
-        diag(fx(s), 0.f), diag(fx(s + sw), 0.f),
+        diag(fx(d), 0.f), diag(fx(d + sw), 0.f),
         diag(fx(w + sw), fx(h)), diag(fx(w), fx(h))
     };
 
@@ -133,11 +135,11 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     {
     case TopStart:
         // near end of the top band: dark side face left of the
-        // end diagonal (bounded by the vertical silhouette at s),
+        // end diagonal (bounded by the vertical silhouette at w-s),
         // light top right of it, transparent left of the silhouette
-        fillPoly(tile, { diag(fx(s), 0.f), diag(fx(s), fx(h)),
+        fillPoly(tile, { diag(fx(d), 0.f), diag(fx(d), fx(h)),
                          diag(fx(w), fx(h)) }, params.sideColor);
-        fillPoly(tile, { diag(fx(s), 0.f), diag(fx(w), 0.f),
+        fillPoly(tile, { diag(fx(d), 0.f), diag(fx(w), 0.f),
                          diag(fx(w), fx(h)) }, params.topColor);
         break;
     case TopFull:
@@ -148,7 +150,7 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     case TopEnd:
         // far end of the top band: light left of the end diagonal,
         // dark sliver, transparent beyond
-        fillPoly(tile, { diag(0.f, 0.f), diag(fx(s), 0.f),
+        fillPoly(tile, { diag(0.f, 0.f), diag(fx(d), 0.f),
                          diag(fx(w), fx(h)), diag(0.f, fx(h)) },
                  params.topColor);
         fillPoly(tile, seam, params.sideColor);
@@ -156,7 +158,7 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     case FrontStart:
         // near end of the front band: dark side face right of the
         // end diagonal, transparent left of it
-        fillPoly(tile, { diag(fx(s), 0.f), diag(fx(w), 0.f),
+        fillPoly(tile, { diag(fx(d), 0.f), diag(fx(w), 0.f),
                          diag(fx(w), fx(h)) }, params.sideColor);
         break;
     case FrontFull:
