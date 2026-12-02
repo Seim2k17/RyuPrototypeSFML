@@ -121,7 +121,7 @@ textureSizeTooltip(const SceneTextureRegistry& registry,
         // collision state of this tile from the sidecar overrides
         // (hover only - the collision editor is the place to author them)
         const auto* collision = registry.tileCollision(id, col, row);
-        std::string collisionText = "full collider (default)";
+        std::string collisionText = "no collider (default)";
         if (collision != nullptr)
         {
             if (collision->kind
@@ -150,6 +150,165 @@ textureSizeTooltip(const SceneTextureRegistry& registry,
     {
         ImGui::SetTooltip("%s\n%dx%d px",
                          id.c_str(), rect.size.x, rect.size.y);
+    }
+}
+
+/// convexity check across hull parts (shared by the tile collision editor
+/// and the scene collider tool): returns the index of the first concave or
+/// degenerate part, -1 when every part is a valid convex polygon (Box2D
+/// only accepts convex hulls, a concave net would silently become its
+/// convex hull)
+int
+concavePartIndex(const std::vector<std::vector<sf::Vector2f>>& parts)
+{
+    for (std::size_t p = 0; p < parts.size(); ++p)
+    {
+        const auto& part = parts.at(p);
+        if (part.size() < 3) { return static_cast<int>(p); }
+        int sign = 0;
+        for (std::size_t k = 0; k < part.size(); ++k)
+        {
+            const sf::Vector2f& a = part.at(k);
+            const sf::Vector2f& b = part.at((k + 1) % part.size());
+            const sf::Vector2f& c = part.at((k + 2) % part.size());
+            const float cross = (b.x - a.x) * (c.y - b.y)
+                - (b.y - a.y) * (c.x - b.x);
+            if (std::abs(cross) < 0.001f) { continue; }
+            const int crossSign = cross > 0.f ? 1 : -1;
+            if (sign == 0) { sign = crossSign; }
+            else if (sign != crossSign) { return static_cast<int>(p); }
+        }
+    }
+    return -1;
+}
+
+/// inserts a node at the midpoint of the longest edge (shared node-add of
+/// both net editors); no-op at the 8-node limit of Box2D polygons
+void
+insertNodeOnLongestEdge(std::vector<sf::Vector2f>& part)
+{
+    if (part.size() >= 8) { return; }
+    std::size_t bestEdge = 0;
+    float bestLength = -1.f;
+    for (std::size_t k = 0; k < part.size(); ++k)
+    {
+        const sf::Vector2f& a = part.at(k);
+        const sf::Vector2f& b = part.at((k + 1) % part.size());
+        const float length = (b.x - a.x) * (b.x - a.x)
+            + (b.y - a.y) * (b.y - a.y);
+        if (length > bestLength)
+        {
+            bestLength = length;
+            bestEdge = k;
+        }
+    }
+    const sf::Vector2f& a = part.at(bestEdge);
+    const sf::Vector2f& b = part.at((bestEdge + 1) % part.size());
+    part.insert(part.begin() + static_cast<long>(bestEdge) + 1,
+                { std::round((a.x + b.x) / 2.f),
+                  std::round((a.y + b.y) / 2.f) });
+}
+
+/// shared pick of the net node nearest to \p posLocalPx (the local space
+/// of the net): nodes within \p radiusScreenPx (screen px, scaled into
+/// local space) qualify, the closest wins; -1/-1 when none does
+void
+pickNetNode(const std::vector<std::vector<sf::Vector2f>>& parts,
+            const sf::Vector2f& posLocalPx, float scale,
+            float radiusScreenPx, int& partOut, int& vertexOut)
+{
+    partOut = -1;
+    vertexOut = -1;
+    float best = radiusScreenPx * radiusScreenPx;
+    for (std::size_t p = 0; p < parts.size(); ++p)
+    {
+        const auto& part = parts.at(p);
+        for (std::size_t v = 0; v < part.size(); ++v)
+        {
+            const sf::Vector2f& node = part.at(v);
+            const float dx = (posLocalPx.x - node.x) * scale;
+            const float dy = (posLocalPx.y - node.y) * scale;
+            if (dx * dx + dy * dy <= best)
+            {
+                best = dx * dx + dy * dy;
+                partOut = static_cast<int>(p);
+                vertexOut = static_cast<int>(v);
+            }
+        }
+    }
+}
+
+/// shared drag of a net node: moves it to \p posLocalPx (snapped to whole
+/// local units, clamped to \p clampMin/\p clampMax); \p movedOut tells
+/// whether the vertex actually changed (so the caller can save)
+void
+moveNetNode(std::vector<std::vector<sf::Vector2f>>& parts, int part,
+            int vertex, const sf::Vector2f& posLocalPx,
+            const sf::Vector2f& clampMin, const sf::Vector2f& clampMax,
+            bool& movedOut)
+{
+    movedOut = false;
+    if (part < 0 or vertex < 0 or part >= static_cast<int>(parts.size()))
+    {
+        return;
+    }
+    auto& node = parts.at(static_cast<std::size_t>(part))
+                     .at(static_cast<std::size_t>(vertex));
+    sf::Vector2f pos{ std::round(posLocalPx.x), std::round(posLocalPx.y) };
+    pos.x = std::clamp(pos.x, clampMin.x, clampMax.x);
+    pos.y = std::clamp(pos.y, clampMin.y, clampMax.y);
+    if (node != pos)
+    {
+        node = pos;
+        movedOut = true;
+    }
+}
+
+/// shared draw of an editable collision net: green polygon outlines with
+/// yellow node handles; the hovered node gets a halo ring and grows, the
+/// dragged one stays enlarged. \p originPx/\p scale map net-local px to
+/// the coordinate space of \p drawList (window px or screen px)
+void
+drawNet(ImDrawList* drawList, const ImVec2& originPx, float scale,
+        const std::vector<std::vector<sf::Vector2f>>& parts,
+        int dragPart, int dragVertex, int hoverPart, int hoverVertex)
+{
+    auto screenOf = [&](const sf::Vector2f& v)
+    {
+        return ImVec2{ originPx.x + v.x * scale, originPx.y + v.y * scale };
+    };
+    for (const auto& part : parts)
+    {
+        if (part.size() < 2) { continue; }
+        for (std::size_t k = 0; k < part.size(); ++k)
+        {
+            const sf::Vector2f a = part.at(k);
+            const sf::Vector2f b = part.at((k + 1) % part.size());
+            drawList->AddLine(screenOf(a), screenOf(b),
+                              IM_COL32(0, 255, 0, 220), 2.f);
+        }
+    }
+    for (std::size_t p = 0; p < parts.size(); ++p)
+    {
+        const auto& part = parts.at(p);
+        for (std::size_t v = 0; v < part.size(); ++v)
+        {
+            const ImVec2 handle = screenOf(part.at(v));
+            const bool hot = dragPart == static_cast<int>(p)
+                and dragVertex == static_cast<int>(v);
+            const bool hovered = hoverPart == static_cast<int>(p)
+                and hoverVertex == static_cast<int>(v);
+            if (hovered and not hot)
+            {
+                drawList->AddCircle(handle, 10.f,
+                                    IM_COL32(255, 160, 0, 200), 12, 2.f);
+            }
+            drawList->AddCircleFilled(
+                handle, hot ? 8.f : hovered ? 6.5f : 5.f,
+                hot ? IM_COL32(255, 160, 0, 255)
+                    : hovered ? IM_COL32(255, 200, 80, 255)
+                              : IM_COL32(255, 255, 0, 255));
+        }
     }
 }
 
@@ -423,7 +582,17 @@ Editor::collisionPartsFor(const std::string& textureId, int tileCol, int tileRow
     const SceneTextureRegistry& registry = mWorld->getTextureRegistry();
     const auto* collision = registry.tileCollision(textureId, tileCol,
                                                     tileRow);
-    if (collision == nullptr) { return parts; }
+    if (collision == nullptr)
+    {
+        // tiles NO LONGER get a default collider: walking/running over
+        // tile-generated boxes easily gets the character stuck (edges the
+        // tile art implies but the level doesn't want). Colliders are
+        // authored explicitly now - either as a sidecar override (full
+        // box/rect/polygons via the tile collision editor) or as an
+        // invisible collider laid over the tiles with the collider tool
+        if (tileCol >= 0 and tileRow >= 0) { hasPhysics = false; }
+        return parts;
+    }
     if (collision->kind == SceneTextureRegistry::TileCollision::Kind::Full)
     {
         return parts;
@@ -2504,7 +2673,11 @@ Editor::setTestPlaying(bool active)
         if (mWorld != nullptr)
         {
             mWorld->setCharacterSelection({}, {}, false);
+            // a leftover hover from the object list would paint an editor
+            // overlay over the running level the whole test long
+            mWorld->setHoverHighlight(b2_nullBodyId, false);
         }
+        mHoveredBodyId = b2_nullBodyId;
         // the grid is an editing aid: hide it for the test so the level
         // is judged like the real game, remember it for afterwards
         mGridShownBeforeTest = mShowGrid;
@@ -3114,6 +3287,8 @@ Editor::cycleTool()
     case Tool::Resize: switchTool(Tool::Rotate); break;
     case Tool::Rotate: switchTool(Tool::TilePlacer); break;
     case Tool::TilePlacer: switchTool(Tool::TileRemover); break;
+    case Tool::TileRemover: switchTool(Tool::ColliderPlacer); break;
+    case Tool::ColliderPlacer: switchTool(Tool::None); break;
     default: switchTool(Tool::None); break;
     }
 }
@@ -3258,6 +3433,20 @@ Editor::switchTool(Tool tool)
 {
     if (mActiveTool == tool) { return; }
     mActiveTool = tool;
+    // the collider tool owns its own selection/net state; leaving it (or
+    // deactivating every tool) drops the net + creation preview
+    if (tool != Tool::ColliderPlacer)
+    {
+        exitColliderEdit();
+        mColliderCreating = false;
+        if (mWorld != nullptr) { mWorld->setResizePreview({}, {}, false); }
+    }
+    else
+    {
+        // entering the collider tool: colliders are edited free-standing,
+        // no persistent object selection from the list
+        exitSelectionMode();
+    }
     if (tool == Tool::Resize || tool == Tool::Rotate)
     {
         if (mWorld == nullptr) { return; }
@@ -3324,6 +3513,14 @@ Editor::handleMouseEvent(const sf::Event &event, const sf::Vector2f &mouseWorldP
     if (event.is<sf::Event::MouseButtonPressed>())
     {
         mShowToolContextMenu = false;
+    }
+
+    // collider tool: the whole game-view input belongs to the net editing
+    // (create/select colliders, drag nodes)
+    if (colliderToolActive())
+    {
+        handleColliderToolMouse(event, mouseWorldPosPx);
+        return;
     }
 
     // tile tools: LMB paints/or erases, RMB erases (no context menu, no
@@ -3904,7 +4101,13 @@ tileDirectionHint(const SceneTextureRegistry::TilesetInfo* info,
         return "decoration (no collider)";
     }
     std::vector<sf::Vector2f> pts;
-    if (collision == nullptr or collision->kind == K::Full)
+    if (collision == nullptr)
+    {
+        // no sidecar override: tiles default to NO collider (the authoring
+        // net in the tile collision editor still starts as the full box)
+        return "decoration (no collider - default)";
+    }
+    if (collision->kind == K::Full)
     {
         pts = { { 0.f, 0.f }, { w, 0.f }, { w, h }, { 0.f, h } };
     }
@@ -4278,11 +4481,6 @@ Editor::drawTileCollisionEditor()
     const bool previewHovered = ImGui::IsItemHovered()
         or (mTileDragPart >= 0 and ImGui::IsMouseDown(0));
     ImDrawList* previewDrawList = ImGui::GetWindowDrawList();
-    auto screenOfTile = [&](const sf::Vector2f& v)
-    {
-        return ImVec2{ previewOrigin.x + v.x * zoom,
-                       previewOrigin.y + v.y * zoom };
-    };
     auto tileOfScreen = [&](const ImVec2& p)
     {
         return sf::Vector2f{ (p.x - previewOrigin.x) / zoom,
@@ -4311,68 +4509,23 @@ Editor::drawTileCollisionEditor()
         mCollisionPartsWorking.clear();
     };
 
-    // convexity check each frame: concave geometry blocks the autosave
-    // (Box2D would otherwise silently use the convex hull of it)
-    bool allPartsConvex = true;
-    int concavePart = -1;
-    for (std::size_t p = 0; p < mCollisionPartsWorking.size(); ++p)
-    {
-        const auto& part = mCollisionPartsWorking.at(p);
-        if (part.size() < 3)
-        {
-            allPartsConvex = false;
-            concavePart = static_cast<int>(p);
-            break;
-        }
-        int sign = 0;
-        for (std::size_t k = 0; k < part.size(); ++k)
-        {
-            const sf::Vector2f& a = part.at(k);
-            const sf::Vector2f& b = part.at((k + 1) % part.size());
-            const sf::Vector2f& c = part.at((k + 2) % part.size());
-            const float cross = (b.x - a.x) * (c.y - b.y)
-                - (b.y - a.y) * (c.x - b.x);
-            if (std::abs(cross) < 0.001f) { continue; }
-            const int crossSign = cross > 0.f ? 1 : -1;
-            if (sign == 0) { sign = crossSign; }
-            else if (sign != crossSign)
-            {
-                allPartsConvex = false;
-                concavePart = static_cast<int>(p);
-                break;
-            }
-        }
-        if (not allPartsConvex) { break; }
-    }
-
-    // draw the polygon parts
-    for (const auto& part : mCollisionPartsWorking)
-    {
-        for (std::size_t k = 0; k < part.size(); ++k)
-        {
-            const sf::Vector2f a = part.at(k);
-            const sf::Vector2f b = part.at((k + 1) % part.size());
-            previewDrawList->AddLine(screenOfTile(a), screenOfTile(b),
-                                     IM_COL32(0, 255, 0, 220), 2.f);
-        }
-    }
+    // convexity check each frame (shared with the scene collider tool):
+    // concave geometry blocks the autosave (Box2D would otherwise silently
+    // use the convex hull of it)
+    const int concavePart = concavePartIndex(mCollisionPartsWorking);
+    const bool allPartsConvex = concavePart < 0;
 
     // vertex drag (mTileDragPart >= 0); every snapped move saves instantly
     if (mTileDragPart >= 0 and ImGui::IsMouseDown(0)
         and not mCollisionPartsWorking.empty())
     {
-        sf::Vector2f pos = tileOfScreen(mousePos);
-        pos.x = std::clamp(std::round(pos.x), 0.f,
-                           static_cast<float>(info->tileWidth));
-        pos.y = std::clamp(std::round(pos.y), 0.f,
-                           static_cast<float>(info->tileHeight));
-        auto& vertex = mCollisionPartsWorking.at(mTileDragPart).at(
-            mTileDragVertex);
-        if (vertex != pos)
-        {
-            vertex = pos;
-            if (allPartsConvex) { savePartCollision(); }
-        }
+        bool moved = false;
+        moveNetNode(mCollisionPartsWorking, mTileDragPart, mTileDragVertex,
+                    tileOfScreen(mousePos), { 0.f, 0.f },
+                    { static_cast<float>(info->tileWidth),
+                      static_cast<float>(info->tileHeight) },
+                    moved);
+        if (moved and allPartsConvex) { savePartCollision(); }
     }
     else
     {
@@ -4381,82 +4534,32 @@ Editor::drawTileCollisionEditor()
         if (previewHovered and ImGui::IsMouseClicked(0)
             and not mCollisionPartsWorking.empty())
         {
-            int bestPart = -1;
-            int bestVertex = -1;
-            float bestDistance = snapRadius * snapRadius;
-            for (std::size_t p = 0; p < mCollisionPartsWorking.size(); ++p)
+            pickNetNode(mCollisionPartsWorking, tileOfScreen(mousePos), zoom,
+                        snapRadius, mTileDragPart, mTileDragVertex);
+            if (mTileDragPart != -1)
             {
-                const auto& part = mCollisionPartsWorking.at(p);
-                for (std::size_t v = 0; v < part.size(); ++v)
-                {
-                    const ImVec2 handle = screenOfTile(part.at(v));
-                    const float dx = mousePos.x - handle.x;
-                    const float dy = mousePos.y - handle.y;
-                    if (dx * dx + dy * dy <= bestDistance)
-                    {
-                        bestDistance = dx * dx + dy * dy;
-                        bestPart = static_cast<int>(p);
-                        bestVertex = static_cast<int>(v);
-                    }
-                }
-            }
-            if (bestPart != -1)
-            {
-                mTileDragPart = bestPart;
-                mTileDragVertex = bestVertex;
-                mTileLastPart = bestPart;
+                mTileLastPart = mTileDragPart;
             }
         }
     }
 
     // handle dots; the node under the cursor gets a halo ring + grows,
-    // the dragged one stays enlarged
+    // the dragged one stays enlarged (shared net draw)
     int hoverHandlePart = -1;
     int hoverHandleVertex = -1;
     if (mTileDragPart == -1 and previewHovered
         and not mCollisionPartsWorking.empty())
     {
-        float bestDistance = snapRadius * snapRadius;
-        for (std::size_t p = 0; p < mCollisionPartsWorking.size(); ++p)
+        pickNetNode(mCollisionPartsWorking, tileOfScreen(mousePos), zoom,
+                    snapRadius, hoverHandlePart, hoverHandleVertex);
+        if (hoverHandlePart != -1)
         {
-            const auto& part = mCollisionPartsWorking.at(p);
-            for (std::size_t v = 0; v < part.size(); ++v)
-            {
-                const ImVec2 handle = screenOfTile(part.at(v));
-                const float dx = mousePos.x - handle.x;
-                const float dy = mousePos.y - handle.y;
-                if (dx * dx + dy * dy <= bestDistance)
-                {
-                    bestDistance = dx * dx + dy * dy;
-                    hoverHandlePart = static_cast<int>(p);
-                    hoverHandleVertex = static_cast<int>(v);
-                    mTileLastPart = hoverHandlePart;
-                }
-            }
+            mTileLastPart = hoverHandlePart;
         }
     }
-    for (std::size_t p = 0; p < mCollisionPartsWorking.size(); ++p)
-    {
-        const auto& part = mCollisionPartsWorking.at(p);
-        for (std::size_t v = 0; v < part.size(); ++v)
-        {
-            const ImVec2 handle = screenOfTile(part.at(v));
-            const bool hot = mTileDragPart == static_cast<int>(p)
-                and mTileDragVertex == static_cast<int>(v);
-            const bool hovered = hoverHandlePart == static_cast<int>(p)
-                and hoverHandleVertex == static_cast<int>(v);
-            if (hovered)
-            {
-                previewDrawList->AddCircle(handle, 10.f,
-                                           IM_COL32(255, 160, 0, 200), 12, 2.f);
-            }
-            previewDrawList->AddCircleFilled(
-                handle, hot ? 8.f : hovered ? 6.5f : 5.f,
-                hot ? IM_COL32(255, 160, 0, 255)
-                    : hovered ? IM_COL32(255, 200, 80, 255)
-                              : IM_COL32(255, 255, 0, 255));
-        }
-    }
+    drawNet(previewDrawList, previewOrigin, zoom, mCollisionPartsWorking,
+            mTileDragPart, mTileDragVertex, hoverHandlePart,
+            hoverHandleVertex);
     if (not mCollisionPartsWorking.empty())
     {
         ImGui::TextDisabled("%d part(s) - drag the nodes to shape them",
@@ -4531,28 +4634,7 @@ Editor::drawTileCollisionEditor()
             }
             else
             {
-                std::size_t bestEdge = 0;
-                float bestLength = -1.f;
-                for (std::size_t k = 0; k < part.size(); ++k)
-                {
-                    const sf::Vector2f& a = part.at(k);
-                    const sf::Vector2f& b
-                        = part.at((k + 1) % part.size());
-                    const float length = (b.x - a.x) * (b.x - a.x)
-                        + (b.y - a.y) * (b.y - a.y);
-                    if (length > bestLength)
-                    {
-                        bestLength = length;
-                        bestEdge = k;
-                    }
-                }
-                const sf::Vector2f& a = part.at(bestEdge);
-                const sf::Vector2f& b
-                    = part.at((bestEdge + 1) % part.size());
-                const sf::Vector2f mid{ std::round((a.x + b.x) / 2.f),
-                                        std::round((a.y + b.y) / 2.f) };
-                part.insert(part.begin() + static_cast<long>(bestEdge) + 1,
-                            mid);
+                insertNodeOnLongestEdge(part);
                 mTileLastPart = partIndex;
             }
         }
@@ -4577,8 +4659,415 @@ Editor::drawTileCollisionEditor()
 }
 
 void
+Editor::drawSceneColliderTool()
+{
+    if (not colliderToolActive() or mWorld == nullptr) { return; }
+
+    // the net is drawn over the scene with the ImGui foreground draw list:
+    // its local space is world px and the editor letterbox scales the view
+    // by the same factor dockZoom() bases the panel positions on
+    const float scale = dockZoom();
+    if (mColliderObjectIndex >= 0 and not mColliderPartsWorking.empty())
+    {
+        // hovered node (halo ring) for visual feedback; the drag itself
+        // runs through the game-view mouse events
+        int hoverPart = -1;
+        int hoverVertex = -1;
+        if (mColliderDragPart == -1 and not ImGui::GetIO().WantCaptureMouse)
+        {
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            pickNetNode(mColliderPartsWorking,
+                        { mouse.x / scale, mouse.y / scale }, scale, 16.f,
+                        hoverPart, hoverVertex);
+            if (hoverPart != -1) { mColliderLastPart = hoverPart; }
+        }
+        drawNet(ImGui::GetForegroundDrawList(), ImVec2{ 0.f, 0.f }, scale,
+                mColliderPartsWorking, mColliderDragPart, mColliderDragVertex,
+                hoverPart, hoverVertex);
+    }
+
+    // small HUD with the net actions (same net semantics as the tile
+    // collision editor); docked below the scene on first use only
+    ImGui::SetNextWindowPos(
+        ImVec2(kToolsPanelWidth + 12.f, kCanvasHeight * dockZoom() + 12.f),
+        ImGuiCond_FirstUseEver);
+    if (not ImGui::Begin("Collider tool", nullptr,
+                         ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        ImGui::End();
+        return;
+    }
+    if (mColliderObjectIndex < 0)
+    {
+        ImGui::TextUnformatted("drag with the LMB over the scene to create "
+                               "an invisible collider; RMB deselects");
+    }
+    else
+    {
+        const int concavePart = concavePartIndex(mColliderPartsWorking);
+        ImGui::Text("editing collider %d - %d part(s)",
+                    mColliderObjectIndex,
+                    static_cast<int>(mColliderPartsWorking.size()));
+        ImGui::TextDisabled("drag the nodes; click a node to grab it");
+        if (concavePart >= 0)
+        {
+            ImGui::TextColored({ 1.f, 0.2f, 0.2f, 1.f },
+                               "part %d is concave - parts must stay convex; "
+                               "decompose it (e.g. an L's ground slab + wall "
+                               "slab)", concavePart);
+        }
+        if (ImGui::Button("+ node"))
+        {
+            if (not mColliderPartsWorking.empty())
+            {
+                const int partIndex = std::clamp(
+                    mColliderLastPart, 0,
+                    static_cast<int>(mColliderPartsWorking.size()) - 1);
+                auto& part = mColliderPartsWorking.at(partIndex);
+                if (part.size() >= 8)
+                {
+                    ImGui::TextColored({ 1.f, 0.2f, 0.2f, 1.f },
+                                       "part %d is at the 8-node limit "
+                                       "(Box2D polygons)", partIndex);
+                }
+                else
+                {
+                    insertNodeOnLongestEdge(part);
+                    mColliderLastPart = partIndex;
+                    saveColliderToolParts();
+                }
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("- last part"))
+        {
+            if (not mColliderPartsWorking.empty())
+            {
+                mColliderPartsWorking.pop_back();
+                saveColliderToolParts();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Delete collider"))
+        {
+            auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+            if (mColliderObjectIndex >= 0
+                and mColliderObjectIndex < static_cast<int>(objects.size()))
+            {
+                UndoEntry entry{ mSelectedLevel, mColliderObjectIndex,
+                                 UndoEntry::Kind::Delete,
+                                 objects.at(mColliderObjectIndex), {} };
+                mWorld->removeSceneObject(
+                    objects.at(mColliderObjectIndex).mPhysicsBodyId);
+                adjustUndoIndicesForRemoval(mSelectedLevel,
+                                            mColliderObjectIndex);
+                pushUndoEntry(entry);
+                fmt::print("LevelEditor: collider removed.\n");
+            }
+            exitColliderEdit();
+        }
+        ImGui::TextDisabled("an emptied net removes the collider (a box "
+                            "would otherwise come back from the size)");
+    }
+    ImGui::End();
+}
+
+void
+Editor::handleColliderToolMouse(const sf::Event& event,
+                                const sf::Vector2f& mouseWorldPosPx)
+{
+    if (mWorld == nullptr) { return; }
+    if (const auto* pressed = event.getIf<sf::Event::MouseButtonPressed>())
+    {
+        if (pressed->button == sf::Mouse::Button::Left)
+        {
+            // node of the selected collider under the cursor: grab it
+            if (mColliderObjectIndex >= 0
+                and not mColliderPartsWorking.empty())
+            {
+                pickNetNode(mColliderPartsWorking, mouseWorldPosPx,
+                            dockZoom(), 16.f, mColliderDragPart,
+                            mColliderDragVertex);
+                if (mColliderDragPart != -1)
+                {
+                    mColliderLastPart = mColliderDragPart;
+                    return;
+                }
+            }
+            // an existing invisible collider under the cursor: edit it
+            if (selectColliderAt(mouseWorldPosPx)) { return; }
+            // empty space (also over drawn tiles): drag-open a new one
+            exitColliderEdit();
+            mColliderCreating = true;
+            mColliderCreateStartPx = mouseWorldPosPx;
+            mWorld->setResizePreview(mouseWorldPosPx, { 1.f, 1.f }, true,
+                                     0.f);
+            return;
+        }
+        if (pressed->button == sf::Mouse::Button::Right)
+        {
+            // right click drops the selection (and an accidental creation)
+            mColliderCreating = false;
+            mWorld->setResizePreview({}, {}, false);
+            exitColliderEdit();
+            return;
+        }
+        return;
+    }
+    if (const auto* released
+            = event.getIf<sf::Event::MouseButtonReleased>())
+    {
+        if (released->button != sf::Mouse::Button::Left) { return; }
+        if (mColliderDragPart >= 0)
+        {
+            // node drag done: persist the net once (recreating the physics
+            // body per mouse move would drop contacts mid-edit)
+            mColliderDragPart = -1;
+            mColliderDragVertex = -1;
+            saveColliderToolParts();
+            return;
+        }
+        if (mColliderCreating)
+        {
+            mColliderCreating = false;
+            mWorld->setResizePreview({}, {}, false);
+            createColliderBetween(mColliderCreateStartPx, mouseWorldPosPx);
+            return;
+        }
+        return;
+    }
+    if (event.is<sf::Event::MouseMoved>())
+    {
+        if (mColliderDragPart >= 0)
+        {
+            // free drag inside the level canvas (whole-px snapping)
+            bool moved = false;
+            moveNetNode(mColliderPartsWorking, mColliderDragPart,
+                        mColliderDragVertex, mouseWorldPosPx,
+                        { 0.f, 0.f }, { kCanvasWidth, kCanvasHeight },
+                        moved);
+            return;
+        }
+        if (mColliderCreating)
+        {
+            const sf::Vector2f size = mouseWorldPosPx
+                - mColliderCreateStartPx;
+            mWorld->setResizePreview(
+                mColliderCreateStartPx + size / 2.f,
+                { std::abs(size.x), std::abs(size.y) }, true, 0.f);
+        }
+        return;
+    }
+}
+
+void
+Editor::loadColliderEdit(int index)
+{
+    if (mWorld == nullptr) { exitColliderEdit(); return; }
+    auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    if (index < 0 or index >= static_cast<int>(objects.size()))
+    {
+        exitColliderEdit();
+        return;
+    }
+    const auto& object = objects.at(static_cast<std::size_t>(index));
+    const sf::Vector2f centerPx{ Converter::metersToPixels(object.mPosition.x),
+                                  Converter::metersToPixels(object.mPosition.y) };
+    const sf::Vector2f sizePx{ Converter::metersToPixels(object.mSize.x),
+                                Converter::metersToPixels(object.mSize.y) };
+    mColliderObjectIndex = index;
+    mColliderPartsWorking.clear();
+    if (object.mCollisionParts.empty())
+    {
+        // box collider without authored parts: seed the net with its rect
+        const sf::Vector2f half = sizePx / 2.f;
+        mColliderPartsWorking.push_back({
+            centerPx - half,
+            centerPx + sf::Vector2f{ half.x, -half.y },
+            centerPx + half,
+            centerPx + sf::Vector2f{ -half.x, half.y } });
+    }
+    else
+    {
+        // body-local meters -> absolute world px
+        for (const auto& part : object.mCollisionParts)
+        {
+            std::vector<sf::Vector2f> vertices;
+            for (const auto& vertex : part)
+            {
+                vertices.push_back({
+                    centerPx.x + Converter::metersToPixels(vertex.x),
+                    centerPx.y + Converter::metersToPixels(vertex.y) });
+            }
+            mColliderPartsWorking.push_back(std::move(vertices));
+        }
+    }
+    mColliderDragPart = -1;
+    mColliderDragVertex = -1;
+    mColliderLastPart = std::clamp(
+        mColliderLastPart, 0,
+        std::max(0, static_cast<int>(mColliderPartsWorking.size()) - 1));
+}
+
+void
+Editor::exitColliderEdit()
+{
+    mColliderObjectIndex = -1;
+    mColliderPartsWorking.clear();
+    mColliderDragPart = -1;
+    mColliderDragVertex = -1;
+}
+
+bool
+Editor::selectColliderAt(const sf::Vector2f& posPx)
+{
+    if (mWorld == nullptr) { return false; }
+    auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    for (int i = static_cast<int>(objects.size()) - 1; i >= 0; --i)
+    {
+        const auto& object = objects.at(static_cast<std::size_t>(i));
+        // the tool only grabs its OWN invisible colliders; textured objects
+        // (tiles, platforms, ...) stay with the standard tools
+        if (not object.mTextureId.empty()) { continue; }
+        const sf::Vector2f centerPx{
+            Converter::metersToPixels(object.mPosition.x),
+            Converter::metersToPixels(object.mPosition.y) };
+        const sf::Vector2f halfPx{
+            Converter::metersToPixels(object.mSize.x) / 2.f,
+            Converter::metersToPixels(object.mSize.y) / 2.f };
+        if (posPx.x >= centerPx.x - halfPx.x
+            and posPx.x <= centerPx.x + halfPx.x
+            and posPx.y >= centerPx.y - halfPx.y
+            and posPx.y <= centerPx.y + halfPx.y)
+        {
+            loadColliderEdit(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+void
+Editor::saveColliderToolParts()
+{
+    if (mWorld == nullptr) { return; }
+    auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    if (mColliderObjectIndex < 0
+        or mColliderObjectIndex >= static_cast<int>(objects.size()))
+    {
+        exitColliderEdit();
+        return;
+    }
+    auto& object = objects.at(static_cast<std::size_t>(mColliderObjectIndex));
+    const UndoEntry undoEntry{ mSelectedLevel, mColliderObjectIndex,
+                               UndoEntry::Kind::Edit, object, object };
+    if (not mColliderPartsWorking.empty())
+    {
+        // the body re-centers on the net's bounding box so position/size
+        // keep meaning "the collider's extents"
+        sf::Vector2f minPx{ kCanvasWidth, kCanvasHeight };
+        sf::Vector2f maxPx{ 0.f, 0.f };
+        for (const auto& part : mColliderPartsWorking)
+        {
+            for (const auto& vertex : part)
+            {
+                minPx = sf::Vector2f{ std::min(minPx.x, vertex.x),
+                                      std::min(minPx.y, vertex.y) };
+                maxPx = sf::Vector2f{ std::max(maxPx.x, vertex.x),
+                                      std::max(maxPx.y, vertex.y) };
+            }
+        }
+        const sf::Vector2f centerPx = (minPx + maxPx) / 2.f;
+        const sf::Vector2f sizePx = maxPx - minPx;
+        object.mPosition = { Converter::pixelsToMeters(centerPx.x),
+                             Converter::pixelsToMeters(centerPx.y) };
+        object.mSize = { Converter::pixelsToMeters(sizePx.x),
+                         Converter::pixelsToMeters(sizePx.y) };
+        object.mCollisionParts.clear();
+        for (const auto& part : mColliderPartsWorking)
+        {
+            std::vector<b2Vec2> vertices;
+            for (const auto& vertex : part)
+            {
+                vertices.push_back({
+                    Converter::pixelsToMeters(vertex.x - centerPx.x),
+                    Converter::pixelsToMeters(vertex.y - centerPx.y) });
+            }
+            object.mCollisionParts.push_back(std::move(vertices));
+        }
+        object.mHasPhysics = true;
+    }
+    else
+    {
+        // an emptied net = no collider at all (an empty mCollisionParts
+        // would otherwise fall back to the size box)
+        object.mCollisionParts.clear();
+        object.mHasPhysics = false;
+    }
+    mWorld->updateSceneObject(object.mPhysicsBodyId);
+    UndoEntry entry = undoEntry;
+    entry.after = object;
+    if (objectStatesDiffer(entry.before, entry.after))
+    {
+        pushUndoEntry(entry);
+    }
+    // keep the working net in sync with the re-centered body
+    loadColliderEdit(mColliderObjectIndex);
+}
+
+void
+Editor::createColliderBetween(const sf::Vector2f& aPx,
+                              const sf::Vector2f& bPx)
+{
+    if (mWorld == nullptr) { return; }
+    const sf::Vector2f minPx{ std::min(aPx.x, bPx.x), std::min(aPx.y, bPx.y) };
+    const sf::Vector2f maxPx{ std::max(aPx.x, bPx.x), std::max(aPx.y, bPx.y) };
+    if (maxPx.x - minPx.x < 8.f or maxPx.y - minPx.y < 8.f) { return; }
+    auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    // unique name: colliders are plain invisible scene objects
+    int n = 1;
+    std::string name;
+    do
+    {
+        name = fmt::format("collider_{}", n++);
+    }
+    while (std::any_of(objects.begin(), objects.end(),
+                       [&](const SceneObjectPhysicsParameters& object)
+                       { return object.mName == name; }));
+    const sf::Vector2f sizePx = maxPx - minPx;
+    const sf::Vector2f halfPx = sizePx / 2.f;
+    const sf::Vector2f centerPx = minPx + halfPx;
+    SceneObjectPhysicsParameters object{
+        { centerPx.x, centerPx.y }, { sizePx.x, sizePx.y }, name,
+        b2_staticBody,
+        "", // no texture: the collider is invisible (renders nothing)
+        EntityType::None,
+        1, // Ground1: the collider never renders, the layer is bookkeeping
+        0.f,
+        true,
+        -1, -1, {} };
+    object.mCollisionParts.push_back({
+        { Converter::pixelsToMeters(-halfPx.x),
+          Converter::pixelsToMeters(-halfPx.y) },
+        { Converter::pixelsToMeters(halfPx.x),
+          Converter::pixelsToMeters(-halfPx.y) },
+        { Converter::pixelsToMeters(halfPx.x),
+          Converter::pixelsToMeters(halfPx.y) },
+        { Converter::pixelsToMeters(-halfPx.x),
+          Converter::pixelsToMeters(halfPx.y) } });
+    auto& added = mWorld->addSceneObject(mSelectedLevel, std::move(object));
+    const int index = static_cast<int>(objects.size()) - 1;
+    pushUndoEntry({ mSelectedLevel, index, UndoEntry::Kind::Add, {}, added });
+    loadColliderEdit(index);
+    fmt::print("LevelEditor: created invisible collider '{}' ({}x{} px).\n",
+               added.mName, static_cast<int>(sizePx.x),
+               static_cast<int>(sizePx.y));
+}
+
+void
 Editor::createEditorWidgets(bool *p_open)
 {
+
     if (*p_open == false)
     {
     // one-shot cleanup on the open->closed transition; createEditorWidgets
@@ -4627,6 +5116,7 @@ Editor::createEditorWidgets(bool *p_open)
     }
 
     drawToolSidebar();
+    drawSceneColliderTool();
     if (mParallaxSyncNeeded && mWorld != nullptr)
     {
         for (std::size_t i = 0; i < 3; ++i)
@@ -4739,7 +5229,12 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
                     mSelectedBodyId = b2_nullBodyId;
                     mWorld->setSelectedHighlight(b2_nullBodyId);
                     syncCharEditBuffers();
-                    showMainCharSelection(mWorld);
+                    // during the play-in-editor test the selection rect
+                    // must not cover the running character
+                    if (not mTestPlaying)
+                    {
+                        showMainCharSelection(mWorld);
+                    }
                 }
                 if (not ImGui::GetIO().KeyShift)
                 {
@@ -4864,8 +5359,12 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
                 // must be queried AFTER Selectable (otherwise the hover
                 // highlight lands on the previous row)
                 // in selection mode the hovered object also gets outline +
-                // edge markers, otherwise only the orange fill
-                if (ImGui::IsItemHovered())
+                // edge markers, otherwise only the orange fill.
+                // DURING THE PLAY-IN-EDITOR TEST nothing is painted into the
+                // scene: the test must look like the real game, editor
+                // overlays (the scene would appear destroyed with solid
+                // fills over the level) stay off until it ends
+                if (ImGui::IsItemHovered() and not mTestPlaying)
                 {
                     mHoveredBodyId = object.mPhysicsBodyId;
                     mWorld->setHoverHighlight(mHoveredBodyId,

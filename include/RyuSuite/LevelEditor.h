@@ -66,7 +66,10 @@ class Editor
         Rotate,      /// rotate mode: rotate objects around a movable pivot point
         Edit,        /// placeholder, not implemented yet
         TilePlacer,  /// paint grid cells with the selected tileset tile
-        TileRemover  /// erase tile-sized objects from grid cells
+        TileRemover, /// erase tile-sized objects from grid cells
+        /// invisible colliders: draw Box2D-only polygons over the tiles
+        /// directly in the scene view (nodes draggable, extendable)
+        ColliderPlacer
     };
 
     Editor();
@@ -148,12 +151,18 @@ class Editor
     {
         return mActiveTool == Tool::Resize || mActiveTool == Tool::Rotate;
     }
+    /// collider tool: draws/edits invisible (textureless) collision
+    /// polygons directly in the scene view
+    bool colliderToolActive() const
+    {
+        return mActiveTool == Tool::ColliderPlacer;
+    }
     /// true while any editor tool interacts with the game view (physics is
     /// paused during that so painted/dragged bodies don't move between updates)
     bool transformModeActive() const
     {
         return mActiveTool == Tool::Resize || mActiveTool == Tool::Rotate
-            || tileToolActive();
+            || tileToolActive() || colliderToolActive();
     }
 
   private:
@@ -396,6 +405,32 @@ class Editor
     /// thumbnail of the current texture edit buffer (picker button face)
     void drawTexturePreview(const sf::Vector2f& size);
 
+    // scene collider tool (ColliderPlacer): invisible collision polygons
+    // drawn directly into the game view; the polygon-net interaction
+    // (pick/drag/draw/extend) is shared with the tile collision editor
+
+    /// per-frame overlay + HUD of the collider tool (net via the ImGui
+    /// foreground draw list, actions in a small window)
+    void drawSceneColliderTool();
+    /// game-view mouse input of the collider tool (press = pick
+    /// node/select collider/start a new collider, drag = move node,
+    /// release = save/commit the new collider)
+    void handleColliderToolMouse(const sf::Event& event,
+                                 const sf::Vector2f& mouseWorldPosPx);
+    /// writes the working net back into its scene object (re-centered on
+    /// the net's bounding box) and recreates the physics body
+    void saveColliderToolParts();
+    /// selects the invisible collider under \p posPx (hit-test on the
+    /// body rects); false = none there
+    bool selectColliderAt(const sf::Vector2f& posPx);
+    /// loads the scene object \p index into the working net (world px)
+    void loadColliderEdit(int index);
+    /// drops the tool selection (working net + drag state)
+    void exitColliderEdit();
+    /// creates a new invisible collider covering the dragged rect
+    void createColliderBetween(const sf::Vector2f& aPx,
+                               const sf::Vector2f& bPx);
+
     World* mWorld;
     ELevel mSelectedLevel;
     /// index into the selected level's sceneObjects vector, -1 = none
@@ -532,6 +567,20 @@ class Editor
     /// zoom multiplier of the magnified tile preview (1x = fit into the
     /// preview area), driven by the slider in the collision editor
     float mCollisionPreviewZoom{1.f};
+    /// scene collider tool state: index of the edited invisible collider
+    /// (-1 = none selected)
+    int mColliderObjectIndex{ -1 };
+    /// working net of the edited collider (world px, absolute)
+    std::vector<std::vector<sf::Vector2f>> mColliderPartsWorking;
+    /// LMB drag-open of a new collider: drag start in world px
+    bool mColliderCreating{ false };
+    sf::Vector2f mColliderCreateStartPx;
+    /// node drag state of the scene collider net (separate from the tile
+    /// collision editor's so both never mix up their drags)
+    int mColliderDragPart{ -1 };
+    int mColliderDragVertex{ -1 };
+    /// part of the last touched node ("+ node" extends it)
+    int mColliderLastPart{ 0 };
     /// object selection ("textureId/col/row") the collision editor last
     /// adopted its tileset/tile from; a change re-syncs the editor to the
     /// tile of the object selected in the level editor list

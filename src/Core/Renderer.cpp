@@ -731,6 +731,11 @@ Renderer::onPhysicsObjectCreated(const PhysicsObjectCreatedEvent& event)
         return;
     }
 
+    // scene objects WITHOUT a texture (the collider tool's invisible
+    // colliders) render nothing at all: no sprite node is created, the
+    // object lives in the physics world (and the editor overlays) only
+    if (event.textureName.empty()) { return; }
+
     // Create a SpriteNode for the physics object
     sf::Texture* texture = nullptr;
     
