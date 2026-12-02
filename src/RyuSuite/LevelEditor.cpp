@@ -2754,6 +2754,7 @@ Editor::drawToolSidebar()
     toolButton("Rotate", Tool::Rotate);
     toolButton("Tile paint", Tool::TilePlacer);
     toolButton("Tile erase", Tool::TileRemover);
+    toolButton("Collider", Tool::ColliderPlacer);
     ImGui::Separator();
     if (ImGui::Button("Perspective tiles...", ImVec2(-FLT_MIN, 0.f)))
     {
