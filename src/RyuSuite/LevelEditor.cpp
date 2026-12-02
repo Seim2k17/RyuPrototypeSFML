@@ -3888,6 +3888,74 @@ Editor::drawTexturePicker()
     ImGui::End();
 }
 
+/// derives a placement hint of a tile from its collision geometry: which
+/// tile edges the collider touches tells where the tile belongs in a scene
+/// (top of the ground, right wall of it, a corner, a solid front block, ...);
+/// tiles without any collider are pure decoration
+static std::string
+tileDirectionHint(const SceneTextureRegistry::TilesetInfo* info,
+                  const SceneTextureRegistry::TileCollision* collision)
+{
+    using K = SceneTextureRegistry::TileCollision::Kind;
+    const float w = static_cast<float>(info->tileWidth);
+    const float h = static_cast<float>(info->tileHeight);
+    if (collision != nullptr and collision->kind == K::None)
+    {
+        return "decoration (no collider)";
+    }
+    std::vector<sf::Vector2f> pts;
+    if (collision == nullptr or collision->kind == K::Full)
+    {
+        pts = { { 0.f, 0.f }, { w, 0.f }, { w, h }, { 0.f, h } };
+    }
+    else if (collision->kind == K::Rect)
+    {
+        const sf::IntRect& r = collision->rect;
+        pts = { { static_cast<float>(r.position.x),
+                  static_cast<float>(r.position.y) },
+                { static_cast<float>(r.position.x + r.size.x),
+                  static_cast<float>(r.position.y) },
+                { static_cast<float>(r.position.x + r.size.x),
+                  static_cast<float>(r.position.y + r.size.y) },
+                { static_cast<float>(r.position.x),
+                  static_cast<float>(r.position.y + r.size.y) } };
+    }
+    else
+    {
+        for (const auto& polygon : collision->polygons)
+        {
+            pts.insert(pts.end(), polygon.begin(), polygon.end());
+        }
+    }
+    if (pts.empty()) { return "decoration (no collider)"; }
+    float minX = w;
+    float minY = h;
+    float maxX = 0.f;
+    float maxY = 0.f;
+    for (const auto& p : pts)
+    {
+        minX = std::min(minX, p.x);
+        minY = std::min(minY, p.y);
+        maxX = std::max(maxX, p.x);
+        maxY = std::max(maxY, p.y);
+    }
+    const float eps = std::max(1.f, std::min(w, h) * 0.05f);
+    const bool top = minY <= eps;
+    const bool bottom = maxY >= h - eps;
+    const bool left = minX <= eps;
+    const bool right = maxX >= w - eps;
+    if (top and left and not bottom and not right) { return "top_left"; }
+    if (top and right and not bottom and not left) { return "top_right"; }
+    if (bottom and left and not top and not right) { return "bottom_left"; }
+    if (bottom and right and not top and not left) { return "bottom_right"; }
+    if (top and not bottom) { return "top"; }
+    if (bottom and not top) { return "bottom"; }
+    if (left and not right) { return "side_left"; }
+    if (right and not left) { return "side_right"; }
+    if (top and bottom and left and right) { return "front (solid block)"; }
+    return "inner (platform/block middle)";
+}
+
 void
 Editor::drawTileCollisionEditor()
 {
@@ -3903,7 +3971,7 @@ Editor::drawTileCollisionEditor()
     // window behaves normally (drag by title bar, resize at the borders)
     const ImGuiWindowFlags windowFlags = mCollisionTileSelected
         ? ImGuiWindowFlags_NoMove : ImGuiWindowFlags_None;
-    ImGui::SetNextWindowSize({ 430.f, 470.f }, ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize({ 560.f, 600.f }, ImGuiCond_Appearing);
     if (not ImGui::Begin("Tile collision editor", &mShowTileCollisionEditor,
                         windowFlags))
     {
@@ -3935,6 +4003,46 @@ Editor::drawTileCollisionEditor()
         ImGui::TextUnformatted("tileset without usable metadata");
         ImGui::End();
         return;
+    }
+
+    // an object selected in the level editor list carries its tileset/tile
+    // in the edit buffers: adopt them whenever the selection changed so the
+    // collision editor starts at the tile that belongs to that object
+    // (semantic ids like 'plateau' resolve to their concrete tileset tile;
+    // objects without a tileset texture and manual picks here stay put
+    // until another object gets selected)
+    std::string objectTextureId = mEditTextureId;
+    int objectTileCol = mEditTileCol;
+    int objectTileRow = mEditTileRow;
+    if (const auto* mapping = registry.semantic(objectTextureId))
+    {
+        objectTextureId = mapping->textureId;
+        if (objectTileCol < 0 or objectTileRow < 0)
+        {
+            objectTileCol = mapping->tileCol;
+            objectTileRow = mapping->tileRow;
+        }
+    }
+    const std::string objectKey = fmt::format("{}/{}/{}", objectTextureId,
+                                             objectTileCol, objectTileRow);
+    if (objectKey != mCollisionSyncKey)
+    {
+        mCollisionSyncKey = objectKey;
+        if (not objectTextureId.empty()
+            and registry.tileset(objectTextureId) != nullptr)
+        {
+            const auto* objectInfo = registry.tileset(objectTextureId);
+            mCollisionTilesetId = objectTextureId;
+            mCollisionCol = std::clamp(objectTileCol, 0,
+                std::max(0, objectInfo->columns - 1));
+            mCollisionRow = std::clamp(objectTileRow, 0,
+                std::max(0, objectInfo->rows - 1));
+            mCollisionTileSelected = false;
+            mCollisionPartsWorking.clear();
+            mCollisionEditKey.clear();
+            mTileDragPart = -1;
+            mTileDragVertex = -1;
+        }
     }
 
     if (ImGui::BeginCombo("Tileset", mCollisionTilesetId.c_str()))
@@ -3971,12 +4079,33 @@ Editor::drawTileCollisionEditor()
     mCollisionCol = std::clamp(mCollisionCol, 0, info->columns - 1);
     mCollisionRow = std::clamp(mCollisionRow, 0, info->rows - 1);
 
+    // magnification of the big tile preview below (1x = fit into the
+    // preview area); tiles can be as small as 8px, so the collision net
+    // needs a zoom slider like the scene zoom in the play window
+    const float baseZoom = std::min(160.f / info->tileWidth,
+                                    160.f / info->tileHeight);
+    ImGui::SetNextItemWidth(180.f);
+    ImGui::SliderFloat("Preview zoom", &mCollisionPreviewZoom, 0.5f, 12.f,
+                       "%.2fx");
+    // like the scene zoom: a window too small for the zoomed preview only
+    // limits the effective zoom, the slider value itself is kept
+    const float maxPreviewZoom = std::max(
+        baseZoom, ImGui::GetContentRegionAvail().x / info->tileWidth);
+    const float previewZoom = std::min(baseZoom * mCollisionPreviewZoom,
+                                       maxPreviewZoom);
+
     // ---------------- tile grid ----------------
     // click selects a tile (thin orange frame + editable collision below);
     // clicking the selected tile again unselects it; hover only marks the
-    // row for the big preview, no collision overlays in the grid
+    // tile for the big preview + a placement-hint tooltip, no collision
+    // overlays in the grid. The tiles wrap into a rectangle that fits the
+    // panel width instead of one endless row
+    const float itemStep = cell + ImGui::GetStyle().ItemSpacing.x;
+    const int tilesPerRow = std::max(
+        1, static_cast<int>(ImGui::GetContentRegionAvail().x / itemStep));
     int hoverCol = -1;
     int hoverRow = -1;
+    int tileIndex = 0;
     for (int row = 0; row < info->rows; ++row)
     {
         for (int col = 0; col < info->columns; ++col)
@@ -4013,6 +4142,20 @@ Editor::drawTileCollisionEditor()
             {
                 hoverCol = col;
                 hoverRow = row;
+                // placement hint: which edges of the tile its collision
+                // touches tells where it belongs (top/side/front/...)
+                const auto* hoverCollision = registry.tileCollision(
+                    mCollisionTilesetId, col, row);
+                std::string tooltip = fmt::format(
+                    "{} [{},{}]\nrole: {}", mCollisionTilesetId, col, row,
+                    tileDirectionHint(info, hoverCollision));
+                const std::string hoverSemantic = registry.semanticIdFor(
+                    mCollisionTilesetId, col, row);
+                if (not hoverSemantic.empty())
+                {
+                    tooltip += fmt::format("\nsemantic: {}", hoverSemantic);
+                }
+                ImGui::SetTooltip("%s", tooltip.c_str());
             }
             if (mCollisionTileSelected and mCollisionCol == col
                 and mCollisionRow == row)
@@ -4021,8 +4164,18 @@ Editor::drawTileCollisionEditor()
                     ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
                     IM_COL32(255, 160, 0, 255), 1.5f);
             }
-            if (col < info->columns - 1) { ImGui::SameLine(); }
+            const bool lineBreak = (tileIndex % tilesPerRow)
+                == tilesPerRow - 1;
+            if (not lineBreak)
+            {
+                ImGui::SameLine();
+            }
+            ++tileIndex;
         }
+    }
+    if ((tileIndex - 1) % tilesPerRow != tilesPerRow - 1)
+    {
+        ImGui::NewLine();
     }
 
     // reload the working buffers when another tile gets selected: every
@@ -4086,13 +4239,11 @@ Editor::drawTileCollisionEditor()
             const sf::IntRect hoverRect = registry.textureRect(
                 mCollisionTilesetId, hoverCol, hoverRow);
             sf::Sprite hoverSprite(*texture, hoverRect);
-            const float hoverZoom = std::min(160.f / info->tileWidth,
-                                             160.f / info->tileHeight);
             ImGui::Text("tile [%d,%d] - click to edit its collision",
                         hoverCol, hoverRow);
             ImGui::Image(hoverSprite,
-                         { info->tileWidth * hoverZoom,
-                           info->tileHeight * hoverZoom });
+                         { info->tileWidth * previewZoom,
+                           info->tileHeight * previewZoom });
         }
         else
         {
@@ -4120,8 +4271,7 @@ Editor::drawTileCollisionEditor()
     const sf::IntRect editedTileRect = registry.textureRect(
         mCollisionTilesetId, mCollisionCol, mCollisionRow);
     sf::Sprite editedTileSprite(*texture, editedTileRect);
-    const float zoom = std::min(160.f / info->tileWidth,
-                                 160.f / info->tileHeight);
+    const float zoom = previewZoom;
     const ImVec2 previewOrigin = ImGui::GetCursorScreenPos();
     ImGui::Image(editedTileSprite, { info->tileWidth * zoom,
                                     info->tileHeight * zoom });

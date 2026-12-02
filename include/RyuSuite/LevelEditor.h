@@ -529,6 +529,13 @@ class Editor
     int mTileDragVertex;
     /// part of the last hovered/dragged node ("+ node" extends it)
     int mTileLastPart;
+    /// zoom multiplier of the magnified tile preview (1x = fit into the
+    /// preview area), driven by the slider in the collision editor
+    float mCollisionPreviewZoom{1.f};
+    /// object selection ("textureId/col/row") the collision editor last
+    /// adopted its tileset/tile from; a change re-syncs the editor to the
+    /// tile of the object selected in the level editor list
+    std::string mCollisionSyncKey;
 
     // parallax factors of the selected level (Background, Ground1,
     // Foreground) + camera preview offset (parallax pan preview)
