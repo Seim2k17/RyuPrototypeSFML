@@ -32,6 +32,7 @@
 
 #include <Ryu/Scene/SceneEnums.h>
 #include <Ryu/Physics/Physics.h>
+#include <Ryu/Scene/LevelData.h>
 #include <RyuSuite/PerspectiveTiles.h>
 
 #include <box2d/box2d.h>
@@ -351,6 +352,17 @@ class Editor
     void beginRename(int index);
     /// small modal window: rename the object (double-click in the list)
     void drawRenameWindow();
+    /// creates a new object group with a unique name derived from
+    /// \p baseName and returns its id
+    std::string createObjectGroup(const std::string& baseName);
+    /// removes the group from the level's group list; member objects fall
+    /// back to ungrouped (their group id is cleared)
+    void deleteObjectGroup(const std::string& groupId);
+    /// moves the dragged row (and, when the row is part of it, the whole
+    /// multi-selection) into \p groupId ("" = ungrouped)
+    void moveRowsToGroup(int draggedIndex, const std::string& groupId);
+    /// small modal window: rename an object group
+    void drawGroupRenameWindow();
     /// create-level window: name input, creates an empty level (floor only,
     /// character centered) in the next free level slot
     void drawCreateLevelWindow();
@@ -524,6 +536,17 @@ class Editor
     char mRenameBuffer[64];
     int mRenameIndex;
     bool mRenameActive;
+
+    // editor-only object groups of the selected level (id, display name):
+    // pure list organization, no scene/physics representation; loaded per
+    // level in switchLevel, written to the level JSON in saveLevel
+    RyuLevel::ObjectGroups mObjectGroups;
+    // group rename window state (empty id = window closed)
+    std::string mGroupRenameId;
+    char mGroupRenameBuffer[64];
+    // group of the CURRENT tile paint stroke: a new group is created per
+    // stroke (press .. release) and every placed tile joins it
+    std::string mPaintStrokeGroupId;
 
     // texture picker window (open from the object details)
     bool mShowTexturePicker;

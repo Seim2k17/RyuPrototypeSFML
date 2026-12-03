@@ -430,6 +430,12 @@ Editor::switchLevel(ELevel level)
     {
         mWorld->setCharacterSelection({}, {}, false);
         mWorld->reloadSceneObjects(level);
+        // the level file owns the group list: reload it with the objects
+        const auto allGroups = RyuLevel::loadObjectGroups();
+        mObjectGroups = allGroups.count(level) > 0
+            ? allGroups.at(level) : RyuLevel::ObjectGroups{};
+        mGroupRenameId.clear();
+        mPaintStrokeGroupId.clear();
         syncMultiSelectionHighlight();
         syncEditBuffersFromSelection();
         for (std::size_t i = 0; i < 3; ++i)
@@ -746,7 +752,8 @@ Editor::saveLevel()
                                                 mParallax[2] };
     RyuLevel::saveLevelData(mSelectedLevel,
                             mWorld->getSceneObjects().at(mSelectedLevel),
-                            "assets/levels", &parallax);
+                            "assets/levels", &parallax, nullptr,
+                            &mObjectGroups);
 }
 
 /// ---- selection mode ----------------------------------------------------
@@ -1798,11 +1805,13 @@ Editor::createLevelFromName(const std::string& name)
     // character to the middle of the screen
     mWorld->moveMainCharacterToPx({ 320.f, 180.f });
 
-    // persist the new level right away (name + current parallax values)
+    // persist the new level right away (name + current parallax values;
+    // a fresh level has no object groups yet)
     const RyuLevel::ParallaxFactors parallax{ mParallax[0], mParallax[1],
                                               mParallax[2] };
+    const RyuLevel::ObjectGroups noGroups;
     RyuLevel::saveLevelData(target, mWorld->getSceneObjects().at(target),
-                            "assets/levels", &parallax, &name);
+                            "assets/levels", &parallax, &name, &noGroups);
 
     // rebuild the level (physics + renderer) and select it
     switchLevel(target);
@@ -1851,6 +1860,127 @@ Editor::drawRenameWindow()
                 pushUndoEntry(entry);
             }
             mRenameActive = false;
+        }
+    }
+    ImGui::End();
+}
+
+std::string
+Editor::createObjectGroup(const std::string& baseName)
+{
+    // unique id: grp_1, grp_2, ... (ids never collide with renames)
+    int maxId = 0;
+    for (const auto& [id, name] : mObjectGroups)
+    {
+        if (not id.starts_with("grp_")) { continue; }
+        const std::string suffix = id.substr(4);
+        if (suffix.empty()
+            or not std::all_of(suffix.begin(), suffix.end(), ::isdigit))
+        {
+            continue;
+        }
+        maxId = std::max(maxId, std::stoi(suffix));
+    }
+    // unique display name: baseName, baseName 2, baseName 3, ...
+    auto nameUsed = [this](const std::string& candidate)
+    {
+        for (const auto& [id, name] : mObjectGroups)
+        {
+            if (name == candidate) { return true; }
+        }
+        return false;
+    };
+    std::string name = baseName;
+    int nameSuffix = 1;
+    while (nameUsed(name))
+    {
+        name = fmt::format("{} {}", baseName, ++nameSuffix);
+    }
+    const std::string id = fmt::format("grp_{}", maxId + 1);
+    mObjectGroups.emplace_back(id, name);
+    fmt::print("LevelEditor: created object group '{}' ({}).\n", name, id);
+    return id;
+}
+
+void
+Editor::deleteObjectGroup(const std::string& groupId)
+{
+    if (mWorld == nullptr or groupId.empty()) { return; }
+    mObjectGroups.erase(
+        std::remove_if(mObjectGroups.begin(), mObjectGroups.end(),
+                       [&](const auto& group) { return group.first == groupId; }),
+        mObjectGroups.end());
+    // members fall back to ungrouped
+    auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    for (auto& object : objects)
+    {
+        if (object.mGroupId == groupId) { object.mGroupId.clear(); }
+    }
+    fmt::print("LevelEditor: deleted object group {}.\n", groupId);
+}
+
+void
+Editor::moveRowsToGroup(int draggedIndex, const std::string& groupId)
+{
+    if (mWorld == nullptr) { return; }
+    auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    // dragging one row of a multi-selection moves the whole selection
+    std::vector<int> indices;
+    if (std::find(mMultiSelectedIndices.begin(), mMultiSelectedIndices.end(),
+                  draggedIndex) != mMultiSelectedIndices.end())
+    {
+        indices = mMultiSelectedIndices;
+    }
+    else
+    {
+        indices.push_back(draggedIndex);
+    }
+    for (const int index : indices)
+    {
+        if (index < 0 or index >= static_cast<int>(objects.size()))
+        {
+            continue;
+        }
+        objects.at(static_cast<std::size_t>(index)).mGroupId = groupId;
+    }
+    fmt::print("LevelEditor: moved {} object(s) into group {}.\n",
+               indices.size(),
+               groupId.empty() ? std::string("(none)") : groupId);
+}
+
+void
+Editor::drawGroupRenameWindow()
+{
+    if (mGroupRenameId.empty()) { return; }
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(320.f, 0.f), ImGuiCond_Appearing);
+    if (ImGui::Begin("Rename group", nullptr,
+                     ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse))
+    {
+        bool apply = ImGui::InputText("Name##renameGroup", mGroupRenameBuffer,
+                                      sizeof(mGroupRenameBuffer),
+                                      ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        if (ImGui::Button("Apply")) { apply = true; }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) { mGroupRenameId.clear(); }
+        ImGui::TextWrapped("Groups only organize the object list; they have "
+                           "no scene representation.");
+        if (apply)
+        {
+            for (auto& [id, name] : mObjectGroups)
+            {
+                if (id == mGroupRenameId)
+                {
+                    name = mGroupRenameBuffer;
+                    fmt::print("LevelEditor: group {} renamed to '{}'.\n",
+                               id, name);
+                    break;
+                }
+            }
+            mGroupRenameId.clear();
         }
     }
     ImGui::End();
@@ -2122,6 +2252,11 @@ Editor::beginTileStroke(bool erase, const sf::Vector2f& posPx)
             }
         }
         syncTileGridToBrush();
+        // every paint stroke gets its own list group: all tiles placed
+        // until the mouse is released end up together in the object list
+        // (erase strokes never create a group)
+        mPaintStrokeGroupId = createObjectGroup(
+            mPlatePaintActive ? "plate" : "tiles");
     }
     mTileStrokeActive = true;
     mTileStrokeErase = erase;
@@ -2252,6 +2387,8 @@ Editor::placeTileAt(const sf::Vector2f& cellCenterPx)
         { static_cast<float>(rect.size.x), static_cast<float>(rect.size.y) },
         hasPhysics);
     object.mHasPhysics = hasPhysics;
+    // stroke tiles join the stroke's auto-created list group
+    object.mGroupId = mPaintStrokeGroupId;
     auto& added = mWorld->addSceneObject(level, std::move(object));
     auto& objects = mWorld->getSceneObjects().at(level);
     mTileStrokePlacedParams.push_back(added);
@@ -2464,6 +2601,7 @@ Editor::endTileStroke()
     if (not mTileStrokeActive) { return; }
     mTileStrokeActive = false;
     mTileStrokePrevValid = false;
+    mPaintStrokeGroupId.clear();
     if (mWorld == nullptr)
     {
         mTileStrokeIndices.clear();
@@ -5140,6 +5278,16 @@ Editor::createEditorWidgets(bool *p_open)
     ImGui::End();
     drawReferenceImageWindow();
 
+    // closed -> open transition: the level file owns the group list, so
+    // it must be loaded for the initial level too (switchLevel only
+    // covers explicit level switches); load once per opening
+    if (not mEditorWasOpen && mWorld != nullptr)
+    {
+        const auto allGroups = RyuLevel::loadObjectGroups();
+        mObjectGroups = allGroups.count(mSelectedLevel) > 0
+            ? allGroups.at(mSelectedLevel) : RyuLevel::ObjectGroups{};
+    }
+
     // docked only on the very first use; afterwards the user arrangement
     // wins (imgui.ini persists it, see saveEditorSettings)
     mEditorWasOpen = true;
@@ -5243,7 +5391,9 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
                     syncMultiSelectionHighlight();
                 }
             }
-            for (int i = 0; i < static_cast<int>(objects.size()); ++i)
+            // one row's widgets are shared by the ungrouped section and
+            // the group dropdowns (same selection, rename and hover logic)
+            const auto drawObjectRow = [this, &objects](int i)
             {
                 const auto& object = objects.at(i);
                 const std::string label = fmt::format(
@@ -5348,6 +5498,49 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
                     }
                 }
 
+                // rows are drag sources: drop them onto a group header to
+                // move them (dragging a multi-selected row moves the whole
+                // selection)
+                if (ImGui::BeginDragDropSource())
+                {
+                    ImGui::SetDragDropPayload("OBJECT_ROW", &i, sizeof(int));
+                    ImGui::TextUnformatted(object.mName.c_str());
+                    ImGui::EndDragDropSource();
+                }
+
+                // right-click menu: alternative to dragging - move the
+                // row (or the whole multi-selection it belongs to) into a
+                // group directly
+                if (ImGui::IsItemHovered()
+                    and ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+                {
+                    ImGui::OpenPopup("row group menu");
+                }
+                ImGui::PushID(i);
+                if (ImGui::BeginPopup("row group menu"))
+                {
+                    if (not mObjectGroups.empty()
+                        and ImGui::BeginMenu("Move to group"))
+                    {
+                        for (const auto& [gid, gname] : mObjectGroups)
+                        {
+                            if (ImGui::Selectable(gname.c_str()))
+                            {
+                                moveRowsToGroup(i, gid);
+                                ImGui::CloseCurrentPopup();
+                            }
+                        }
+                        if (ImGui::Selectable("(no group)"))
+                        {
+                            moveRowsToGroup(i, "");
+                            ImGui::CloseCurrentPopup();
+                        }
+                        ImGui::EndMenu();
+                    }
+                    ImGui::EndPopup();
+                }
+                ImGui::PopID();
+
                 // double-click on a row renames the object (Enter/Apply
                 // in the rename window commits the new name)
                 if (ImGui::IsItemHovered()
@@ -5371,7 +5564,114 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
                     mWorld->setHoverHighlight(mHoveredBodyId,
                                               transformToolActive());
                 }
+            };
+
+            // ---- editor-only groups: collapsible dropdowns that organize
+            // the list; drag a row (or a whole multi-selection) onto a
+            // header to move it into the group ----
+            const auto knownGroup = [this](const std::string& id)
+            {
+                if (id.empty()) { return true; }
+                for (const auto& [gid, name] : mObjectGroups)
+                {
+                    if (gid == id) { return true; }
+                }
+                return false;
+            };
+            const auto drawGroupSection =
+                [&](const std::string& groupId, const std::string& title,
+                    bool showActions)
+            {
+                const auto isMember = [&](const std::string& id)
+                {
+                    // the (no group) section holds ungrouped objects and
+                    // ones whose group no longer exists (hand-edited JSON)
+                    return groupId.empty()
+                        ? (id.empty() or not knownGroup(id))
+                        : id == groupId;
+                };
+                std::size_t memberCount = 0;
+                for (const auto& object : objects)
+                {
+                    if (isMember(object.mGroupId)) { ++memberCount; }
+                }
+                const std::string label = fmt::format(
+                    "{} ({})###group_{}", title, memberCount,
+                    groupId.empty() ? "none" : groupId);
+                const bool open = ImGui::CollapsingHeader(
+                    label.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+                if (ImGui::BeginDragDropTarget())
+                {
+                    if (const ImGuiPayload* payload =
+                        ImGui::AcceptDragDropPayload("OBJECT_ROW"))
+                    {
+                        moveRowsToGroup(
+                            *static_cast<const int*>(payload->Data),
+                            groupId);
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+                const auto beginRename = [&]()
+                {
+                    for (const auto& [gid, name] : mObjectGroups)
+                    {
+                        if (gid == groupId)
+                        {
+                            std::snprintf(mGroupRenameBuffer,
+                                          sizeof(mGroupRenameBuffer), "%s",
+                                          name.c_str());
+                            mGroupRenameId = gid;
+                            break;
+                        }
+                    }
+                };
+                if (showActions and ImGui::IsItemHovered()
+                    and ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                {
+                    beginRename();
+                }
+                if (showActions and ImGui::IsItemHovered()
+                    and ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+                {
+                    ImGui::OpenPopup("group actions");
+                }
+                if (showActions and ImGui::BeginPopup("group actions"))
+                {
+                    if (ImGui::Selectable("Rename group"))
+                    {
+                        beginRename();
+                        ImGui::CloseCurrentPopup();
+                    }
+                    if (ImGui::Selectable("Delete group"))
+                    {
+                        deleteObjectGroup(groupId);
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::EndPopup();
+                }
+                if (open)
+                {
+                    for (int i = 0; i < static_cast<int>(objects.size()); ++i)
+                    {
+                        if (isMember(objects.at(i).mGroupId))
+                        {
+                            drawObjectRow(i);
+                        }
+                    }
+                }
+            };
+
+            // "+ group" adds an empty group; rename it with a double-click
+            // or the header's right-click menu
+            if (ImGui::Button("+ group")) { createObjectGroup("group"); }
+            ImGui::SameLine();
+            ImGui::TextDisabled("drag rows onto a group header to move them");
+            for (const auto& [id, name] : mObjectGroups)
+            {
+                drawGroupSection(id, name, true);
             }
+            // ungrouped objects (also ones whose group no longer exists)
+            drawGroupSection("", "(no group)", false);
 
             // transient hover marking resets as soon as the mouse leaves the
             // list (only an explicit left-click keeps an object selected)
@@ -5424,6 +5724,7 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
 
     drawSelectionModeHud();
     drawRenameWindow();
+    drawGroupRenameWindow();
     drawCreateLevelWindow();
     drawEditorSettings();
     drawPerspectiveTilesWindow();

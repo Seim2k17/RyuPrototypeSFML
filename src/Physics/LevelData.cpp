@@ -78,6 +78,8 @@ objectFromJson(const json &obj)
         tile.at(0), tile.at(1),
         { offset.at(0), offset.at(1) }
     };
+    // editor-only list group of the object ("" = ungrouped)
+    object.mGroupId = obj.value("groupId", "");
     if (obj.contains("collisionParts"))
     {
         for (const auto &part : obj.at("collisionParts"))
@@ -120,6 +122,11 @@ objectToJson(const SceneObjectPhysicsParameters &object)
     if (offsetX != 0.f or offsetY != 0.f)
     {
         out["visualOffsetPx"] = { offsetX, offsetY };
+    }
+    // editor-only list group (omitted when the object is ungrouped)
+    if (not object.mGroupId.empty())
+    {
+        out["groupId"] = object.mGroupId;
     }
     // tile-editor authored hull (partial tiles, edge tiles); px, local to
     // the body center; missing/empty = the default box from sizePx
@@ -291,6 +298,48 @@ loadLevelNames(const std::string &directory)
     return names;
 }
 
+std::map<ELevel, ObjectGroups>
+loadObjectGroups(const std::string &directory)
+{
+    std::map<ELevel, ObjectGroups> groups;
+    const std::regex levelFileRe("^level(\\d+)\\.json$");
+
+    std::error_code ec;
+    if (not fs::exists(directory, ec)) {
+        return groups;
+    }
+
+    for (const auto &entry : fs::directory_iterator{ directory })
+    {
+        std::smatch match;
+        const std::string filename = entry.path().filename().string();
+        if (not std::regex_match(filename, match, levelFileRe)) { continue; }
+        const auto levelId = std::stoi(match[1]);
+        if (not ELevel::_is_valid(levelId)) { continue; }
+
+        try {
+            json data;
+            std::ifstream f(entry.path());
+            f >> data;
+
+            if (not data.contains("objectGroups")) { continue; }
+            ObjectGroups levelGroups;
+            for (const auto &group : data.at("objectGroups")) {
+                levelGroups.emplace_back(
+                    group.at("id").get<std::string>(),
+                    group.value("name", group.at("id").get<std::string>()));
+            }
+            groups.emplace(ELevel::_from_integral(levelId),
+                           std::move(levelGroups));
+        }
+        catch (const std::exception &e) {
+            fmt::print("LevelData: failed to parse groups of {}: {}.\n",
+                       filename, e.what());
+        }
+    }
+    return groups;
+}
+
 std::map<ELevel, ParallaxFactors>
 loadParallaxData(const std::string &directory)
 {
@@ -338,7 +387,7 @@ loadParallaxData(const std::string &directory)
 void
 saveLevelData(ELevel level, const SceneObjects &objects,
               const std::string &directory, const ParallaxFactors *parallax,
-              const std::string *levelName)
+              const std::string *levelName, const ObjectGroups *groups)
 {
     namespace fs = std::filesystem;
 
@@ -356,6 +405,13 @@ saveLevelData(ELevel level, const SceneObjects &objects,
     if (parallax != nullptr) {
         out["parallax"] = { parallax->at(0), parallax->at(1),
                             parallax->at(2) };
+    }
+    if (groups != nullptr) {
+        json groupArray = json::array();
+        for (const auto &[id, name] : *groups) {
+            groupArray.push_back({ { "id", id }, { "name", name } });
+        }
+        out["objectGroups"] = std::move(groupArray);
     }
 
     const auto path = levelFilePath(level, directory);

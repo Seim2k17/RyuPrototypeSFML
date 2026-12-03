@@ -95,6 +95,11 @@ struct SceneObjectPhysicsParameters
     /// collision hull parts of THIS object (meters, body-local: origin =\n    /// body center); empty = the default box from mSize. Filled from the
     /// tileset sidecar's per-tile collision data at paint time: partial\n    /// tiles and edge tiles (ground->wall) whose hull must be polygonal -\n    /// every part must be CONVEX (Box2D limitation), L-shapes are stored\n    /// decomposed into boxes
     std::vector<std::vector<b2Vec2>> mCollisionParts;
+    /// id of the editor-only group this object belongs to ("" = ungrouped).
+    /// Groups are pure list organization in the level editor: they have NO
+    /// scene/physics representation and live in the level JSON's
+    /// "objectGroups" root key (id + display name)
+    std::string mGroupId;
 };
 
 // Custom hash function for b2BodyId
