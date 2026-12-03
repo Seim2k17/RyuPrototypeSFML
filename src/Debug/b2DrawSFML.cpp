@@ -196,9 +196,12 @@ void b2DrawSFML::DrawSolidPolygon(b2Transform transform, const b2Vec2* vertices,
     }
 
     m_convexShape.setFillColor(M_ConvertColor(color, 0.1f));/// 2nd param: alpha
-    m_convexShape.setOutlineColor(sf::Color::Transparent);
+    // outline the REAL collision polygon: without it only the AABB
+    // rectangles (drawBounds) would be visible and authored collision
+    // nets would be indistinguishable from their bounding box
+    m_convexShape.setOutlineColor(M_ConvertColor(color, 0.75f));
 
-    m_convexShape.setOutlineThickness(0.0f);
+    m_convexShape.setOutlineThickness(1.0f);
 
     m_renderTarget->draw(m_convexShape);
 }
