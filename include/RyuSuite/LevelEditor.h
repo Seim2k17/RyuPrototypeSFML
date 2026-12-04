@@ -363,6 +363,25 @@ class Editor
     void moveRowsToGroup(int draggedIndex, const std::string& groupId);
     /// small modal window: rename an object group
     void drawGroupRenameWindow();
+    /// opens the rename window for the group \p groupId
+    void beginGroupRename(const std::string& groupId);
+    /// indices of the level's objects that belong to \p groupId
+    std::vector<int> groupMemberIndices(const std::string& groupId) const;
+    /// axis-aligned bounding box (world px) over the given object rows
+    sf::FloatRect groupBBox(const std::vector<int>& indices) const;
+    /// selects ("" = deselects) a group in the object list: all members
+    /// get the multi-selection highlight and scene presses transform the
+    /// whole group at once
+    void selectGroup(const std::string& groupId);
+    /// group transforms: press/move/release applying move, resize and
+    /// rotate to every member of the selected group in one drag
+    void beginGroupDrag(DragMode mode, int handle,
+                        const sf::Vector2f& mouseWorldPosPx);
+    void updateGroupDrag(const sf::Vector2f& mouseWorldPosPx);
+    void endGroupDrag();
+    /// scene overlay of a selected group: bbox outline + resize handles
+    /// (resize tool) / pivot marker (rotate tool)
+    void drawGroupSelectionOverlay();
     /// create-level window: name input, creates an empty level (floor only,
     /// character centered) in the next free level slot
     void drawCreateLevelWindow();
@@ -547,6 +566,25 @@ class Editor
     // group of the CURRENT tile paint stroke: a new group is created per
     // stroke (press .. release) and every placed tile joins it
     std::string mPaintStrokeGroupId;
+    // group selected in the object list ("" = none): scene drags then
+    // transform every member of the group at once
+    std::string mSelectedGroupId;
+    // group the (single) "group actions" popup acts on (right-click on a
+    // group header stores it before the popup opens)
+    std::string mGroupActionId;
+    // group drag state: per-member snapshots (undo + live math), member
+    // row indices and body ids at drag start
+    std::vector<SceneObjectPhysicsParameters> mGroupDragStarts;
+    std::vector<int> mGroupDragIndices;
+    std::vector<b2BodyId> mGroupDragBodyIds;
+    /// drag start in world px (move delta) + group bbox at drag start
+    sf::Vector2f mGroupDragStartMousePx;
+    sf::FloatRect mGroupDragStartBBox;
+    /// rotate: fixed pivot (bbox center) + mouse angle at drag start
+    sf::Vector2f mGroupRotatePivotPx;
+    float mGroupRotateStartMouseAngle{0.f};
+    /// resize: live scale factor per axis (committed in endGroupDrag)
+    sf::Vector2f mGroupDragScale{ 1.f, 1.f };
 
     // texture picker window (open from the object details)
     bool mShowTexturePicker;

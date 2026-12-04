@@ -10,6 +10,7 @@
 #include <imgui.h>
 #include <imgui-SFML.h>
 #include <fmt/core.h>
+#include <cstdio>
 #include <nlohmann/json.hpp>
 
 #include <SFML/Graphics/RectangleShape.hpp>
@@ -68,6 +69,8 @@ constexpr int kNumHandles = 8;
 constexpr float kHandleSize = 4.f;      /// px, visual size of one handle
 constexpr float kHandleHitRadius = 6.f; /// px, click tolerance
 constexpr float kMinObjectSize = 4.f;   /// px
+/// group transform: press tolerance around the group bbox (world px)
+constexpr float kGroupPressTolerance = 6.f;
 
 constexpr ResizeHandle kHandles[kNumHandles] = {
     {{-1.f, -1.f}, -1, -1}, {{0.f, -1.f}, 0, -1}, {{1.f, -1.f}, 1, -1},
@@ -435,6 +438,8 @@ Editor::switchLevel(ELevel level)
         mObjectGroups = allGroups.count(level) > 0
             ? allGroups.at(level) : RyuLevel::ObjectGroups{};
         mGroupRenameId.clear();
+        mGroupActionId.clear();
+        selectGroup("");
         mPaintStrokeGroupId.clear();
         syncMultiSelectionHighlight();
         syncEditBuffersFromSelection();
@@ -511,6 +516,9 @@ Editor::deleteObject()
 void
 Editor::deleteSelectedObjects()
 {
+    // deleting (multi-)selected objects also drops a selected group:
+    // its members may be gone with them
+    mSelectedGroupId.clear();
     if (not mWorld) { return; }
     // DEL hits the shift-click selection first, then the single selected
     // row; one undo (Delete) entry per removed object
@@ -1229,6 +1237,8 @@ Editor::endDrag()
 void
 Editor::exitSelectionMode()
 {
+    // a selected group leaves the scene with the selection mode
+    if (not mSelectedGroupId.empty()) { selectGroup(""); }
     if (not mWorld) { return; }
     mSelectedBodyId = b2_nullBodyId;
     mDragMode = DragMode::None;
@@ -1946,6 +1956,355 @@ Editor::moveRowsToGroup(int draggedIndex, const std::string& groupId)
     fmt::print("LevelEditor: moved {} object(s) into group {}.\n",
                indices.size(),
                groupId.empty() ? std::string("(none)") : groupId);
+}
+
+void
+Editor::beginGroupRename(const std::string& groupId)
+{
+    for (const auto& [gid, name] : mObjectGroups)
+    {
+        if (gid == groupId)
+        {
+            std::snprintf(mGroupRenameBuffer, sizeof(mGroupRenameBuffer),
+                          "%s", name.c_str());
+            mGroupRenameId = gid;
+            break;
+        }
+    }
+}
+
+std::vector<int>
+Editor::groupMemberIndices(const std::string& groupId) const
+{
+    std::vector<int> indices;
+    if (mWorld == nullptr or groupId.empty()) { return indices; }
+    const auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    for (int i = 0; i < static_cast<int>(objects.size()); ++i)
+    {
+        if (objects.at(static_cast<std::size_t>(i)).mGroupId == groupId)
+        {
+            indices.push_back(i);
+        }
+    }
+    return indices;
+}
+
+sf::FloatRect
+Editor::groupBBox(const std::vector<int>& indices) const
+{
+    // axis-aligned bounding box (world px) over the members' rotated AABBs
+    sf::FloatRect bbox{};
+    if (mWorld == nullptr) { return bbox; }
+    const auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    bool first = true;
+    for (const int index : indices)
+    {
+        if (index < 0 or index >= static_cast<int>(objects.size()))
+        {
+            continue;
+        }
+        const auto& object = objects.at(static_cast<std::size_t>(index));
+        const float cx = Converter::metersToPixels(object.mPosition.x);
+        const float cy = Converter::metersToPixels(object.mPosition.y);
+        const float hw = Converter::metersToPixels(object.mSize.x) / 2.f;
+        const float hh = Converter::metersToPixels(object.mSize.y) / 2.f;
+        const float c = std::abs(std::cos(object.mRotation));
+        const float s = std::abs(std::sin(object.mRotation));
+        const float ex = c * hw + s * hh;
+        const float ey = s * hw + c * hh;
+        const float left = cx - ex;
+        const float top = cy - ey;
+        const float right = cx + ex;
+        const float bottom = cy + ey;
+        if (first)
+        {
+            bbox = sf::FloatRect({ left, top },
+                                  { right - left, bottom - top });
+            first = false;
+        }
+        else
+        {
+            const float l = std::min(bbox.position.x, left);
+            const float t = std::min(bbox.position.y, top);
+            const float r = std::max(bbox.position.x + bbox.size.x, right);
+            const float b = std::max(bbox.position.y + bbox.size.y, bottom);
+            bbox = sf::FloatRect({ l, t }, { r - l, b - t });
+        }
+    }
+    return bbox;
+}
+
+void
+Editor::selectGroup(const std::string& groupId)
+{
+    if (mWorld == nullptr) { return; }
+    mSelectedGroupId = groupId;
+    // a group selection replaces the single-object and character selection;
+    // the edit buffers fall back to their defaults (no single object)
+    mSelectedIndex = -1;
+    mMainCharRowSelected = false;
+    mSelectedBodyId = b2_nullBodyId;
+    mWorld->setCharacterSelection({}, {}, false);
+    mWorld->setSelectedHighlight(b2_nullBodyId);
+    updatePivotMarker();
+    // every member gets the outline, exactly like a row multi-selection
+    mMultiSelectedIndices = groupMemberIndices(groupId);
+    mMultiSelectAnchorIndex = -1;
+    syncMultiSelectionHighlight();
+    fmt::print("LevelEditor: group selection {}: {} member(s).\n",
+               groupId.empty() ? std::string("(none)") : groupId,
+               mMultiSelectedIndices.size());
+}
+
+void
+Editor::beginGroupDrag(DragMode mode, int handle,
+                        const sf::Vector2f& mouseWorldPosPx)
+{
+    if (mWorld == nullptr or mSelectedGroupId.empty()) { return; }
+    const auto members = groupMemberIndices(mSelectedGroupId);
+    if (members.empty()) { return; }
+    const auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    mGroupDragIndices = members;
+    mGroupDragStarts.clear();
+    mGroupDragBodyIds.clear();
+    for (const int index : members)
+    {
+        mGroupDragStarts.push_back(
+            objects.at(static_cast<std::size_t>(index)));
+        mGroupDragBodyIds.push_back(
+            objects.at(static_cast<std::size_t>(index)).mPhysicsBodyId);
+    }
+    mGroupDragStartBBox = groupBBox(members);
+    mGroupDragStartMousePx = mouseWorldPosPx;
+    mGroupDragScale = { 1.f, 1.f };
+    mDragMode = mode;
+    mDragHandle = handle;
+    if (mode == DragMode::Rotate)
+    {
+        // the group rotates around its bounding-box center
+        mGroupRotatePivotPx = { mGroupDragStartBBox.position.x
+                                    + mGroupDragStartBBox.size.x / 2.f,
+                                mGroupDragStartBBox.position.y
+                                    + mGroupDragStartBBox.size.y / 2.f };
+        mGroupRotateStartMouseAngle
+            = vectorAngle(mouseWorldPosPx - mGroupRotatePivotPx);
+    }
+    // commit fallback for a press+release without any movement
+    mLastPreviewCenterPx = { mGroupDragStartBBox.position.x
+                                  + mGroupDragStartBBox.size.x / 2.f,
+                              mGroupDragStartBBox.position.y
+                                  + mGroupDragStartBBox.size.y / 2.f };
+    mLastPreviewSizePx = { mGroupDragStartBBox.size.x,
+                           mGroupDragStartBBox.size.y };
+}
+
+void
+Editor::updateGroupDrag(const sf::Vector2f& mouseWorldPosPx)
+{
+    if (mWorld == nullptr or mGroupDragIndices.empty()) { return; }
+
+    if (mDragMode == DragMode::Move)
+    {
+        // translate every member by the mouse delta: live body moves, the
+        // params are updated by the physics API, nothing is recreated
+        const sf::Vector2f delta = mouseWorldPosPx - mGroupDragStartMousePx;
+        for (std::size_t k = 0; k < mGroupDragIndices.size(); ++k)
+        {
+            const auto& start = mGroupDragStarts.at(k);
+            const b2Vec2 newCenter{
+                Converter::pixelsToMeters(
+                    Converter::metersToPixels(start.mPosition.x) + delta.x),
+                Converter::pixelsToMeters(
+                    Converter::metersToPixels(start.mPosition.y) + delta.y) };
+            mWorld->moveSceneObject(mGroupDragBodyIds.at(k), newCenter);
+        }
+    }
+    else if (mDragMode == DragMode::Resize)
+    {
+        // scale the group's bounding box around the anchored edge: member
+        // positions and sizes scale by the same factor per axis
+        const int maskX = kHandles[mDragHandle].maskX;
+        const int maskY = kHandles[mDragHandle].maskY;
+        const sf::FloatRect& b = mGroupDragStartBBox;
+        float scaleX = 1.f;
+        float anchorX = b.position.x;
+        if (maskX != 0)
+        {
+            const float newSize = std::max(
+                maskX > 0 ? mouseWorldPosPx.x - b.position.x
+                          : b.position.x + b.size.x - mouseWorldPosPx.x,
+                kMinObjectSize);
+            scaleX = newSize / std::max(1.f, b.size.x);
+            anchorX = maskX > 0 ? b.position.x : b.position.x + b.size.x;
+        }
+        float scaleY = 1.f;
+        float anchorY = b.position.y;
+        if (maskY != 0)
+        {
+            const float newSize = std::max(
+                maskY > 0 ? mouseWorldPosPx.y - b.position.y
+                          : b.position.y + b.size.y - mouseWorldPosPx.y,
+                kMinObjectSize);
+            scaleY = newSize / std::max(1.f, b.size.y);
+            anchorY = maskY > 0 ? b.position.y : b.position.y + b.size.y;
+        }
+        mGroupDragScale = { scaleX, scaleY };
+        // live preview: the group's scaled bounding box (the bodies are
+        // recreated with the final geometry on release)
+        sf::FloatRect preview{ b };
+        if (maskX > 0) { preview.size.x = b.size.x * scaleX; }
+        if (maskX < 0)
+        {
+            preview.position.x = b.position.x + b.size.x - b.size.x * scaleX;
+            preview.size.x = b.size.x * scaleX;
+        }
+        if (maskY > 0) { preview.size.y = b.size.y * scaleY; }
+        if (maskY < 0)
+        {
+            preview.position.y = b.position.y + b.size.y - b.size.y * scaleY;
+            preview.size.y = b.size.y * scaleY;
+        }
+        mLastPreviewCenterPx = { preview.position.x + preview.size.x / 2.f,
+                                  preview.position.y + preview.size.y / 2.f };
+        mLastPreviewSizePx = { preview.size.x, preview.size.y };
+        mWorld->setResizePreview(mLastPreviewCenterPx, mLastPreviewSizePx,
+                                 true);
+    }
+    else if (mDragMode == DragMode::Rotate)
+    {
+        // every member rotates by the same delta around the shared pivot;
+        // rotateSceneObject pivots the incremental delta around the
+        // (fixed) group pivot and stores the absolute angle + center
+        const float delta
+            = vectorAngle(mouseWorldPosPx - mGroupRotatePivotPx)
+              - mGroupRotateStartMouseAngle;
+        const b2Vec2 pivotM{
+            Converter::pixelsToMeters(mGroupRotatePivotPx.x),
+            Converter::pixelsToMeters(mGroupRotatePivotPx.y) };
+        for (std::size_t k = 0; k < mGroupDragIndices.size(); ++k)
+        {
+            mWorld->rotateSceneObject(
+                mGroupDragBodyIds.at(k),
+                mGroupDragStarts.at(k).mRotation + delta, pivotM);
+        }
+    }
+}
+
+void
+Editor::endGroupDrag()
+{
+    if (mWorld == nullptr or mGroupDragIndices.empty()) { return; }
+    auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+
+    if (mDragMode == DragMode::Resize)
+    {
+        // commit the previewed scaling into every member and recreate its
+        // body once (the body ids change, so the member outlines re-sync)
+        const sf::FloatRect& b = mGroupDragStartBBox;
+        const int maskX = kHandles[mDragHandle].maskX;
+        const int maskY = kHandles[mDragHandle].maskY;
+        const float anchorX
+            = maskX > 0 ? b.position.x : b.position.x + b.size.x;
+        const float anchorY
+            = maskY > 0 ? b.position.y : b.position.y + b.size.y;
+        for (std::size_t k = 0; k < mGroupDragIndices.size(); ++k)
+        {
+            const int index = mGroupDragIndices.at(k);
+            const auto& start = mGroupDragStarts.at(k);
+            auto& object = objects.at(static_cast<std::size_t>(index));
+            const float startCx
+                = Converter::metersToPixels(start.mPosition.x);
+            const float startCy
+                = Converter::metersToPixels(start.mPosition.y);
+            const float startW = Converter::metersToPixels(start.mSize.x);
+            const float startH = Converter::metersToPixels(start.mSize.y);
+            const float newW = std::max(startW * mGroupDragScale.x,
+                                        kMinObjectSize);
+            const float newH = std::max(startH * mGroupDragScale.y,
+                                        kMinObjectSize);
+            const float newCx
+                = anchorX + (startCx - anchorX) * mGroupDragScale.x;
+            const float newCy
+                = anchorY + (startCy - anchorY) * mGroupDragScale.y;
+            object.mPosition = { Converter::pixelsToMeters(newCx),
+                                 Converter::pixelsToMeters(newCy) };
+            object.mSize = { Converter::pixelsToMeters(newW),
+                            Converter::pixelsToMeters(newH) };
+            mGroupDragBodyIds.at(k)
+                = mWorld->updateSceneObject(mGroupDragBodyIds.at(k));
+        }
+        syncMultiSelectionHighlight();
+    }
+    // Move/Rotate were applied live through the physics API: the bodies
+    // already carry the final transform (params included), nothing to commit
+
+    // one undo entry per CHANGED member (undo steps back member by member)
+    for (std::size_t k = 0; k < mGroupDragIndices.size(); ++k)
+    {
+        const int index = mGroupDragIndices.at(k);
+        if (index < 0 or index >= static_cast<int>(objects.size()))
+        {
+            continue;
+        }
+        const auto& after = objects.at(static_cast<std::size_t>(index));
+        if (objectStatesDiffer(mGroupDragStarts.at(k), after))
+        {
+            UndoEntry entry{ mSelectedLevel, index, UndoEntry::Kind::Edit,
+                             mGroupDragStarts.at(k), mGroupDragStarts.at(k) };
+            entry.after = after;
+            pushUndoEntry(entry);
+        }
+    }
+
+    mWorld->setResizePreview({}, {}, false);
+    mGroupDragIndices.clear();
+    mGroupDragStarts.clear();
+    mGroupDragBodyIds.clear();
+    mDragMode = DragMode::None;
+    mDragHandle = -1;
+}
+
+void
+Editor::drawGroupSelectionOverlay()
+{
+    if (mWorld == nullptr or mSelectedGroupId.empty()) { return; }
+    const auto members = groupMemberIndices(mSelectedGroupId);
+    if (members.empty()) { return; }
+    const sf::FloatRect bbox = groupBBox(members);
+    // world px -> screen px, same factor the panel positions use
+    const float scale = dockZoom();
+    auto* drawList = ImGui::GetForegroundDrawList();
+    const ImVec2 min{ bbox.position.x * scale, bbox.position.y * scale };
+    const ImVec2 max{ (bbox.position.x + bbox.size.x) * scale,
+                      (bbox.position.y + bbox.size.y) * scale };
+    drawList->AddRect(min, max, IM_COL32(90, 220, 120, 255), 0.f, 0, 2.f);
+    if (mActiveTool == Tool::Resize)
+    {
+        // 8 resize handles on the bounding box, same layout as the
+        // single-object handles
+        for (const auto& handle : kHandles)
+        {
+            const ImVec2 center{
+                (min.x + max.x) / 2.f
+                    + handle.relativePos.x * (max.x - min.x) / 2.f,
+                (min.y + max.y) / 2.f
+                    + handle.relativePos.y * (max.y - min.y) / 2.f };
+            drawList->AddCircleFilled(center, 4.f,
+                                       IM_COL32(255, 200, 60, 255));
+        }
+    }
+    else if (mActiveTool == Tool::Rotate)
+    {
+        // pivot marker at the bounding-box center
+        const ImVec2 center{ (min.x + max.x) / 2.f, (min.y + max.y) / 2.f };
+        drawList->AddCircleFilled(center, 5.f, IM_COL32(255, 200, 60, 255));
+        drawList->AddLine({ center.x - 9.f, center.y },
+                          { center.x + 9.f, center.y },
+                          IM_COL32(255, 200, 60, 255), 2.f);
+        drawList->AddLine({ center.x, center.y - 9.f },
+                          { center.x, center.y + 9.f },
+                          IM_COL32(255, 200, 60, 255), 2.f);
+    }
 }
 
 void
@@ -3770,6 +4129,74 @@ Editor::handleMouseEvent(const sf::Event &event, const sf::Vector2f &mouseWorldP
             return;
         }
 
+        if (not mSelectedGroupId.empty())
+        {
+            // a group is selected: scene presses transform EVERY member at
+            // once (resize tool: move + resize via the bbox handles, rotate
+            // tool: rotate around the bbox center)
+            if (transformToolActive())
+            {
+                const sf::FloatRect bbox = groupBBox(
+                    groupMemberIndices(mSelectedGroupId));
+                const bool inside = mouseWorldPosPx.x
+                        >= bbox.position.x - kGroupPressTolerance
+                    and mouseWorldPosPx.x
+                           <= bbox.position.x + bbox.size.x
+                                  + kGroupPressTolerance
+                    and mouseWorldPosPx.y
+                           >= bbox.position.y - kGroupPressTolerance
+                    and mouseWorldPosPx.y
+                           <= bbox.position.y + bbox.size.y
+                                  + kGroupPressTolerance;
+                if (mActiveTool == Tool::Rotate)
+                {
+                    if (inside)
+                    {
+                        beginGroupDrag(DragMode::Rotate, -1, mouseWorldPosPx);
+                        return;
+                    }
+                }
+                else
+                {
+                    // resize handles sit on the group's bounding box; hit
+                    // test in screen px (the handles are screen-space)
+                    const float scale = dockZoom();
+                    const sf::Vector2f mouseScreen{ mouseWorldPosPx.x * scale,
+                                                   mouseWorldPosPx.y * scale };
+                    const sf::Vector2f centerScreen{
+                        (bbox.position.x + bbox.size.x / 2.f) * scale,
+                        (bbox.position.y + bbox.size.y / 2.f) * scale };
+                    const sf::Vector2f halfScreen{ bbox.size.x / 2.f * scale,
+                                                  bbox.size.y / 2.f * scale };
+                    for (int h = 0; h < kNumHandles; ++h)
+                    {
+                        const sf::Vector2f handleScreen{
+                            centerScreen.x + kHandles[h].relativePos.x
+                                * halfScreen.x,
+                            centerScreen.y + kHandles[h].relativePos.y
+                                * halfScreen.y };
+                        if (std::abs(mouseScreen.x - handleScreen.x)
+                                <= kHandleHitRadius
+                            and std::abs(mouseScreen.y - handleScreen.y)
+                                   <= kHandleHitRadius)
+                        {
+                            beginGroupDrag(DragMode::Resize, h,
+                                           mouseWorldPosPx);
+                            return;
+                        }
+                    }
+                    if (inside)
+                    {
+                        beginGroupDrag(DragMode::Move, -1, mouseWorldPosPx);
+                        return;
+                    }
+                }
+            }
+            // press outside the group (or no transform tool): drop the
+            // group selection and fall through to the single-object logic
+            selectGroup("");
+        }
+
         if (not B2_IS_NULL(mSelectedBodyId))
         {
             if (mActiveTool == Tool::Rotate)
@@ -3851,7 +4278,12 @@ Editor::handleMouseEvent(const sf::Event &event, const sf::Vector2f &mouseWorldP
         && event.getIf<sf::Event::MouseButtonReleased>()->button
              == sf::Mouse::Button::Left)
     {
-        if (mDragMode != DragMode::None) { endDrag(); }
+        if (mDragMode != DragMode::None)
+        {
+            // group drags have their own commit/undo bookkeeping
+            if (not mGroupDragIndices.empty()) { endGroupDrag(); }
+            else { endDrag(); }
+        }
         return;
     }
 
@@ -3859,7 +4291,14 @@ Editor::handleMouseEvent(const sf::Event &event, const sf::Vector2f &mouseWorldP
     {
         if (mDragMode != DragMode::None)
         {
-            updateDrag(mouseWorldPosPx);
+            if (not mGroupDragIndices.empty())
+            {
+                updateGroupDrag(mouseWorldPosPx);
+            }
+            else
+            {
+                updateDrag(mouseWorldPosPx);
+            }
             return;
         }
         // hover highlight (only outside the selection mode); while the
@@ -5256,6 +5695,7 @@ Editor::createEditorWidgets(bool *p_open)
 
     drawToolSidebar();
     drawSceneColliderTool();
+    drawGroupSelectionOverlay();
     if (mParallaxSyncNeeded && mWorld != nullptr)
     {
         for (std::size_t i = 0; i < 3; ++i)
@@ -5373,6 +5813,7 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
                 else
                 {
                     mMainCharRowSelected = true;
+                    mSelectedGroupId.clear();
                     mSelectedIndex = -1;
                     mLastSelectedIndex = -1;
                     mSelectedBodyId = b2_nullBodyId;
@@ -5471,7 +5912,9 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
                     else
                     {
                         // plain click on another row: single selection
-                        // (and the new anchor for later shift-click ranges)
+                        // (and the new anchor for later shift-click ranges);
+                        // a selected group loses its selection to the row
+                        mSelectedGroupId.clear();
                         mMultiSelectedIndices.clear();
                         mMultiSelectAnchorIndex = i;
                         syncMultiSelectionHighlight();
@@ -5595,11 +6038,41 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
                 {
                     if (isMember(object.mGroupId)) { ++memberCount; }
                 }
+                // only REAL groups are selectable: the "(no group)"
+                // section is not a group, an empty id never matches
+                const bool groupSelected = not groupId.empty()
+                    and mSelectedGroupId == groupId;
                 const std::string label = fmt::format(
                     "{} ({})###group_{}", title, memberCount,
                     groupId.empty() ? "none" : groupId);
+                // group headers are plain rows, not the pushed orange
+                // selection style (that one is for the object rows only)
+                ImGui::PushStyleColor(ImGuiCol_Header,
+                                      ImVec4(0.16f, 0.16f, 0.16f, 1.f));
+                ImGui::PushStyleColor(ImGuiCol_HeaderHovered,
+                                      ImVec4(0.26f, 0.26f, 0.26f, 1.f));
+                ImGui::PushStyleColor(ImGuiCol_HeaderActive,
+                                      ImVec4(0.30f, 0.30f, 0.30f, 1.f));
+                // OpenOnArrow: only the arrow toggles the collapse, the
+                // rest of the header row is free for select/rename/drag
                 const bool open = ImGui::CollapsingHeader(
-                    label.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+                    label.c_str(),
+                    ImGuiTreeNodeFlags_DefaultOpen
+                        | ImGuiTreeNodeFlags_OpenOnArrow);
+                ImGui::PopStyleColor(3);
+                // ALL header queries FIRST: the following widgets (SameLine
+                // text) would replace ImGui's "last item", so click, drag
+                // and rename targets must be captured right after the
+                // header itself
+                const bool headerClicked = ImGui::IsItemHovered()
+                    and ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+                if (showActions and headerClicked)
+                {
+                    // clicking a header selects the group (every member
+                    // gets the outline) - a second click deselects it; the
+                    // collapse toggle happens through the arrow on the left
+                    selectGroup(groupSelected ? "" : groupId);
+                }
                 if (ImGui::BeginDragDropTarget())
                 {
                     if (const ImGuiPayload* payload =
@@ -5611,43 +6084,27 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
                     }
                     ImGui::EndDragDropTarget();
                 }
-                const auto beginRename = [&]()
-                {
-                    for (const auto& [gid, name] : mObjectGroups)
-                    {
-                        if (gid == groupId)
-                        {
-                            std::snprintf(mGroupRenameBuffer,
-                                          sizeof(mGroupRenameBuffer), "%s",
-                                          name.c_str());
-                            mGroupRenameId = gid;
-                            break;
-                        }
-                    }
-                };
                 if (showActions and ImGui::IsItemHovered()
                     and ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                 {
-                    beginRename();
+                    beginGroupRename(groupId);
                 }
+                // right-click stores WHICH group the popup acts on; the
+                // popup itself is rendered once below the sections (one
+                // instance for all headers, so the menu never doubles up)
                 if (showActions and ImGui::IsItemHovered()
                     and ImGui::IsMouseClicked(ImGuiMouseButton_Right))
                 {
+                    mGroupActionId = groupId;
                     ImGui::OpenPopup("group actions");
                 }
-                if (showActions and ImGui::BeginPopup("group actions"))
+                // the selected group shows the hint (marked in orange)
+                // next to the header
+                if (groupSelected)
                 {
-                    if (ImGui::Selectable("Rename group"))
-                    {
-                        beginRename();
-                        ImGui::CloseCurrentPopup();
-                    }
-                    if (ImGui::Selectable("Delete group"))
-                    {
-                        deleteObjectGroup(groupId);
-                        ImGui::CloseCurrentPopup();
-                    }
-                    ImGui::EndPopup();
+                    ImGui::SameLine();
+                    ImGui::TextColored({ 1.f, 0.6f, 0.f, 1.f },
+                                      "(selected - transform it in the scene)");
                 }
                 if (open)
                 {
@@ -5672,6 +6129,29 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
             }
             // ungrouped objects (also ones whose group no longer exists)
             drawGroupSection("", "(no group)", false);
+
+            // ONE "group actions" menu for all headers: the right-click on a
+            // header stores the target group in mGroupActionId first, so the
+            // actions always apply to the group that was actually clicked
+            if (ImGui::BeginPopup("group actions"))
+            {
+                ImGui::TextDisabled("group: %s", mGroupActionId.c_str());
+                if (ImGui::Selectable("Rename group"))
+                {
+                    beginGroupRename(mGroupActionId);
+                    ImGui::CloseCurrentPopup();
+                }
+                if (ImGui::Selectable("Delete group"))
+                {
+                    if (mSelectedGroupId == mGroupActionId)
+                    {
+                        selectGroup("");
+                    }
+                    deleteObjectGroup(mGroupActionId);
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::EndPopup();
+            }
 
             // transient hover marking resets as soon as the mouse leaves the
             // list (only an explicit left-click keeps an object selected)
