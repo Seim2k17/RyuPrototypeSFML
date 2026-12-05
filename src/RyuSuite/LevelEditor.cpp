@@ -2861,9 +2861,14 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
     // cells wide, horizontally centered on the clicked cell (for
     // even widths the clicked cell is the one left of the middle);
     // a drag extends the plate out to the cursor
+    // symmetric around the clicked cell: the same number of cells is
+    // painted left and right of the clicked cell (pixel-exact
+    // centering). Grid-snapped tiles force an ODD cell count, so even
+    // slider values round up to the next odd width.
     const int plateWidth = std::max(mPlatePaintWidthCells, 2);
-    int colFrom = mPlateStrokeAnchorCell.x - (plateWidth - 1) / 2;
-    int colTo = colFrom + plateWidth - 1;
+    const int half = plateWidth / 2;
+    int colFrom = mPlateStrokeAnchorCell.x - half;
+    int colTo = mPlateStrokeAnchorCell.x + half;
     colFrom = std::min(colFrom, currentCell.x);
     colTo = std::max(colTo, currentCell.x);
     colFrom = std::max(colFrom, 0);
@@ -3445,9 +3450,9 @@ Editor::drawPerspectiveTilesWindow()
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::TextDisabled("Plate paint: a CLICK paints ONE whole");
-    ImGui::TextDisabled("plate (top band + front, width per the");
-    ImGui::TextDisabled("slider) CENTERED on the clicked cell; DRAG");
-    ImGui::TextDisabled("extends it horizontally to the cursor.");
+    ImGui::TextDisabled("plate CENTERED on the clicked cell - the");
+    ImGui::TextDisabled("same number of cells left and right of it;");
+    ImGui::TextDisabled("DRAG extends it horizontally to the cursor.");
     const bool plateAvailable
         = mWorld != nullptr
         and mWorld->getTextureRegistry().tileset(
@@ -3491,7 +3496,9 @@ Editor::drawPerspectiveTilesWindow()
         mPlatePaintRightLean = true;
     }
     // how many cells wide a clicked plate is (minimum 2: start +
-    // end piece); drags still extend the plate out to the cursor
+    // end piece); the painted plate is always symmetric around the
+    // clicked cell - even values round up to the next odd width
+    // (e.g. 2 paints 3 cells: one left, clicked cell, one right)
     ImGui::SetNextItemWidth(120.f);
     ImGui::SliderInt("Plate width cells", &mPlatePaintWidthCells, 2, 32,
                      "%d");
