@@ -230,6 +230,10 @@ class Editor
     /// perspective direction of plate painting: sheared right = the
     /// mirrored kit (cols 5-8), sheared left = cols 0-4
     bool mPlatePaintRightLean{false};
+    /// plate paint: how many cells wide a clicked plate is; the
+    /// clicked cell is the plate's horizontal center (for even
+    /// widths the cell left of the middle)
+    int mPlatePaintWidthCells{2};
     /// grid cell the plate stroke started in (top band anchor)
     sf::Vector2i mPlateStrokeAnchorCell{0, 0};
     /// repaints the plate of the current stroke (anchor cell .. \p

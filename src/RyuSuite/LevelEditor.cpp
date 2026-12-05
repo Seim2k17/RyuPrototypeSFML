@@ -2832,11 +2832,11 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
     indices.clear();
     mTileStrokePlacedParams.clear();
 
-    // ONE plate per click: a plate is ONE grid column (the k top-band
-    // rows + the front row below), and the CLICKED cell is its
-    // vertical CENTER - the plate is placed so that the clicked cell
-    // sits in the middle of the band, not on its top. A horizontal
-    // drag extends the plate out to the cursor in the drag direction.
+    // ONE plate per click: a plate is a few cells wide (the width
+    // slider, default 2) and k+1 cells tall (the k top-band rows +
+    // the front row below). The CLICKED cell is the plate's CENTER
+    // - horizontally AND vertically. A horizontal drag extends the
+    // plate out to the cursor in the drag direction.
     const auto& P = mPerspectiveParams;
     using PTG = RyuSuite::PerspectiveTileGenerator;
     const RyuSuite::PerspectiveTileGenerator::Geometry geom
@@ -2857,10 +2857,15 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
         and geom.shear < 0;
     const bool visRight = mPlatePaintRightLean or flip;
     const bool baseCols = (visRight == flip);
-    // horizontal: a plain click paints ONE column (the clicked
-    // cell's own column); a drag extends it out to the cursor
-    int colFrom = std::min(mPlateStrokeAnchorCell.x, currentCell.x);
-    int colTo = std::max(mPlateStrokeAnchorCell.x, currentCell.x);
+    // horizontal: a plain click paints ONE plate - mPlatePaintWidth
+    // cells wide, horizontally centered on the clicked cell (for
+    // even widths the clicked cell is the one left of the middle);
+    // a drag extends the plate out to the cursor
+    const int plateWidth = std::max(mPlatePaintWidthCells, 2);
+    int colFrom = mPlateStrokeAnchorCell.x - (plateWidth - 1) / 2;
+    int colTo = colFrom + plateWidth - 1;
+    colFrom = std::min(colFrom, currentCell.x);
+    colTo = std::max(colTo, currentCell.x);
     colFrom = std::max(colFrom, 0);
     colTo = std::max(colTo, colFrom);
     const auto topVariant = [&](int col, int row) -> int
@@ -3439,10 +3444,10 @@ Editor::drawPerspectiveTilesWindow()
     }
     ImGui::Spacing();
     ImGui::Separator();
-    ImGui::TextDisabled("Plate paint: a CLICK paints ONE plate - a");
-    ImGui::TextDisabled("full column (top band + front) vertically");
-    ImGui::TextDisabled("CENTERED on the clicked cell; DRAG extends");
-    ImGui::TextDisabled("it horizontally to the cursor.");
+    ImGui::TextDisabled("Plate paint: a CLICK paints ONE whole");
+    ImGui::TextDisabled("plate (top band + front, width per the");
+    ImGui::TextDisabled("slider) CENTERED on the clicked cell; DRAG");
+    ImGui::TextDisabled("extends it horizontally to the cursor.");
     const bool plateAvailable
         = mWorld != nullptr
         and mWorld->getTextureRegistry().tileset(
@@ -3485,6 +3490,11 @@ Editor::drawPerspectiveTilesWindow()
     {
         mPlatePaintRightLean = true;
     }
+    // how many cells wide a clicked plate is (minimum 2: start +
+    // end piece); drags still extend the plate out to the cursor
+    ImGui::SetNextItemWidth(120.f);
+    ImGui::SliderInt("Plate width cells", &mPlatePaintWidthCells, 2, 32,
+                     "%d");
     if (not plateAvailable)
     {
         ImGui::EndDisabled();
