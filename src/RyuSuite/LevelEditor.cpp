@@ -3357,7 +3357,8 @@ Editor::generatePerspectiveTileset()
 }
 
 void
-Editor::drawPerspectiveKitPreviews(const std::string& tilesetId)
+Editor::drawPerspectiveKitPreviews(const std::string& tilesetId,
+                                  int markKitCol)
 {
     // live previews of a perspective kit tileset, scaled up (blockout
     // tiles are small): the RAW KIT first - hovering it marks the
@@ -3452,9 +3453,17 @@ Editor::drawPerspectiveKitPreviews(const std::string& tilesetId)
                         static_cast<int>(
                             (mouse.x - kitMin.x) / (tw * scale)),
                         0, std::max(cols - 1, 0));
+                }
+                // the kit tile hovered in the tile grid of the tile
+                // collision editor is marked here as well (in
+                // addition to the mouse hovering the preview itself)
+                const int markedKitCol
+                    = hoverKitCol >= 0 ? hoverKitCol : markKitCol;
+                if (markedKitCol >= 0 and markedKitCol < cols)
+                {
                     drawList->AddRectFilled(
-                        { kitMin.x + hoverKitCol * tw * scale, kitMin.y },
-                        { kitMin.x + (hoverKitCol + 1) * tw * scale,
+                        { kitMin.x + markedKitCol * tw * scale, kitMin.y },
+                        { kitMin.x + (markedKitCol + 1) * tw * scale,
                           kitMax.y },
                         marker);
                 }
@@ -3531,12 +3540,19 @@ Editor::drawPerspectiveKitPreviews(const std::string& tilesetId)
                         sprite.setTextureRect(
                             sf::IntRect({ kitCol * tw, 0 }, { tw, th }));
                         ImGui::Image(sprite, cellSize);
-                        if (ImGui::IsItemHovered())
+                        // the hovered cell is marked; cells built from
+                        // the kit tile hovered in the collision editor's
+                        // tile grid are marked as well
+                        const bool cellHovered = ImGui::IsItemHovered();
+                        if (cellHovered or kitCol == markKitCol)
                         {
                             const ImVec2 cellMin = ImGui::GetItemRectMin();
                             const ImVec2 cellMax = ImGui::GetItemRectMax();
                             drawList->AddRectFilled(cellMin, cellMax,
                                                     marker);
+                        }
+                        if (cellHovered)
+                        {
                             ImGui::SetTooltip(
                                 "plate cell (%d, %d): %s", col, row,
                                 kitTileName(kitCol).c_str());
@@ -5412,9 +5428,11 @@ Editor::drawTileCollisionEditor()
     // raw kit + the assembled plate train with orange hover marking.
     // Shown whenever the tileset edited here is ANY perspective kit
     // (working kit, baked copy or saved snapshot) - a plain tileset
-    // renders no previews
+    // renders no previews. The tile currently hovered in the tile
+    // grid above is marked in both previews (kit column + every
+    // plate train cell built from it)
     ImGui::Separator();
-    drawPerspectiveKitPreviews(mCollisionTilesetId);
+    drawPerspectiveKitPreviews(mCollisionTilesetId, hoverCol);
 
     ImGui::End();
 }

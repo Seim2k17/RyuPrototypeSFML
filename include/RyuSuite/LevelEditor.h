@@ -217,8 +217,11 @@ class Editor
     /// live kit + assembled plate train previews with orange hover
     /// marking (shared by the Perspective tiles window and the tile
     /// collision editor when a perspective kit is selected there);
-    /// renders nothing for a non-kit tileset
-    void drawPerspectiveKitPreviews(const std::string& tilesetId);
+    /// \p markKitCol marks that kit column in the previews even when
+    /// the mouse is elsewhere (e.g. the tile hovered in the collision
+    /// editor's tile grid). Renders nothing for a non-kit tileset.
+    void drawPerspectiveKitPreviews(const std::string& tilesetId,
+                                    int markKitCol = -1);
     /// writes the current perspective-tile params into the tileset png +
     /// sidecar, refreshes it in the registry and hands it to the brush
     void generatePerspectiveTileset();
