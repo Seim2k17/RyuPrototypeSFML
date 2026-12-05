@@ -2832,10 +2832,11 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
     indices.clear();
     mTileStrokePlacedParams.clear();
 
-    // the ANCHOR cell always paints the MIDDLE of the plate: the
-    // start tile sits one cell before it (dragging right) resp. the
-    // plate grows one cell past it (dragging left) - so the visible
-    // plate begins right under the cursor, not one cell beside it
+    // the ANCHOR cell is the START of the plate: a plain click paints
+    // exactly ONE plate cell (its start piece), a horizontal drag
+    // extends the plate from there in the drag direction - the anchor
+    // then becomes the left (dragging right) resp. right (dragging
+    // left) end of the painted plate
     const int topRow = std::min(mPlateStrokeAnchorCell.y, currentCell.y);
     const auto& P = mPerspectiveParams;
     using PTG = RyuSuite::PerspectiveTileGenerator;
@@ -2855,21 +2856,19 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
     int colTo;
     if (currentCell.x >= mPlateStrokeAnchorCell.x)
     {
-        // dragging right: the start tile sits one cell LEFT of the
-        // anchor (visually left shearing) resp. the plate grows one
-        // cell past the anchor (visually right shearing), so the
-        // anchor cell is always a middle piece
-        colFrom = mPlateStrokeAnchorCell.x - 1;
-        colTo = std::max(currentCell.x,
-                         mPlateStrokeAnchorCell.x + (visRight ? 1 : 0));
+        // dragging right (or a plain click): the anchor is the LEFT
+        // end of the plate, the stroke extends it to the cursor
+        colFrom = mPlateStrokeAnchorCell.x;
+        colTo = std::max(currentCell.x, mPlateStrokeAnchorCell.x);
     }
     else
     {
+        // dragging left: the anchor is the RIGHT end of the plate
         colFrom = currentCell.x;
-        colTo = mPlateStrokeAnchorCell.x + 1;
+        colTo = mPlateStrokeAnchorCell.x;
     }
     colFrom = std::max(colFrom, 0);
-    colTo = std::max(colTo, colFrom + 1);
+    colTo = std::max(colTo, colFrom);
     const auto topVariant = [&](int col, int row) -> int
     {
         // band row counted from the band bottom
