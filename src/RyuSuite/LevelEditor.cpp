@@ -3357,35 +3357,48 @@ Editor::generatePerspectiveTileset()
 }
 
 void
-Editor::drawPerspectiveKitPreviews()
+Editor::drawPerspectiveKitPreviews(const std::string& tilesetId)
 {
-    // live previews of the generated tileset, scaled up (blockout
+    // live previews of a perspective kit tileset, scaled up (blockout
     // tiles are small): the RAW KIT first - hovering it marks the
     // kit tile under the mouse in the editor's orange marker colour
     // and names it; a click picks that tile as the brush. Below it an
     // ASSEMBLED PLATE TRAIN preview shows how plate paint composes
     // the kit tiles - hovering a cell marks it and names the kit tile
     // it is built from (a mapping aid for replacing blockout with
-    // real art later)
-    if (mWorld != nullptr)
+    // real art later). Works for ANY kit (working kit, baked copy,
+    // saved snapshot) - a non-kit tileset renders nothing.
+    if (mWorld != nullptr and not tilesetId.empty())
     {
         const sf::Texture* texture
-            = mWorld->getTextureRegistry().texture(
-                mPerspectiveParams.tilesetId);
+            = mWorld->getTextureRegistry().texture(tilesetId);
         if (texture != nullptr)
         {
             const sf::Vector2u size = texture->getSize();
             if (size.x > 0 and size.y > 0)
             {
-                const auto& P = mPerspectiveParams;
+                // params matching THIS kit so the variant indices line
+                // up even for a baked/snapshot copy with another depth
                 using PTG = RyuSuite::PerspectiveTileGenerator;
-                const PTG::Geometry geom = PTG::computeGeometry(P);
+                PTG::Params P = mPerspectiveParams;
+                P.tilesetId = tilesetId;
+                const auto* info
+                    = mWorld->getTextureRegistry().tileset(tilesetId);
+                if (info != nullptr and info->tileWidth > 0
+                    and info->tileHeight > 0)
+                {
+                    P.tileWidthPx = info->tileWidth;
+                    P.tileHeightPx = info->tileHeight;
+                }
                 const int tw = std::max(P.tileWidthPx, 1);
                 const int th = std::max(P.tileHeightPx, 1);
                 const int cols = static_cast<int>(size.x) / tw;
-                int k = (cols >= 9 and (cols - 3) % 6 == 0)
-                    ? (cols - 3) / 6
-                    : std::max(geom.topRows, 1);
+                // perspective kit layout: 6k+3 columns - anything
+                // else is not a kit: render no previews
+                if (cols < 9 or (cols - 3) % 6 != 0) { return; }
+                int k = (cols - 3) / 6;
+                P.depthPx = k * th;
+                const PTG::Geometry geom = PTG::computeGeometry(P);
                 // descriptive name of one kit column (see the kit
                 // layout comment in PerspectiveTiles.h)
                 const auto kitTileName = [&](int c) -> std::string
@@ -3722,7 +3735,7 @@ Editor::drawPerspectiveTilesWindow()
         }
     }
 
-    drawPerspectiveKitPreviews();
+    drawPerspectiveKitPreviews(mPerspectiveParams.tilesetId);
 
     ImGui::Spacing();
     ImGui::TextDisabled("kit (6k+3 tiles, k = depth rows): cols");
@@ -5396,13 +5409,12 @@ Editor::drawTileCollisionEditor()
                         "to newly painted tiles");
 
     // the same live previews as in the Perspective tiles window: the
-    // raw kit + the assembled plate train with orange hover marking -
-    // shown when the kit edited here is the perspective plate kit
-    if (mCollisionTilesetId == mPerspectiveParams.tilesetId)
-    {
-        ImGui::Separator();
-        drawPerspectiveKitPreviews();
-    }
+    // raw kit + the assembled plate train with orange hover marking.
+    // Shown whenever the tileset edited here is ANY perspective kit
+    // (working kit, baked copy or saved snapshot) - a plain tileset
+    // renders no previews
+    ImGui::Separator();
+    drawPerspectiveKitPreviews(mCollisionTilesetId);
 
     ImGui::End();
 }
