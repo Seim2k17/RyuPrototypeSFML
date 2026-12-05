@@ -214,6 +214,10 @@ class Editor
     /// assets/scenes/tilesets/ and registers it as a normal tileset
     /// (paint it with the tile tools; params persist in the settings json)
     void drawPerspectiveTilesWindow();
+    /// live kit + assembled plate train previews with orange hover
+    /// marking (shared by the Perspective tiles window and the tile
+    /// collision editor when a perspective kit is selected there)
+    void drawPerspectiveKitPreviews();
     /// writes the current perspective-tile params into the tileset png +
     /// sidecar, refreshes it in the registry and hands it to the brush
     void generatePerspectiveTileset();
