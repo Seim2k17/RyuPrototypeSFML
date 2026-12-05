@@ -2832,11 +2832,10 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
     indices.clear();
     mTileStrokePlacedParams.clear();
 
-    // the ANCHOR cell is the START of the plate: a plain click paints
-    // exactly ONE plate cell (its start piece), a horizontal drag
-    // extends the plate from there in the drag direction - the anchor
-    // then becomes the left (dragging right) resp. right (dragging
-    // left) end of the painted plate
+    // the ANCHOR cell is the CENTER of the plate: a plain click paints
+    // the WHOLE plate (mPlatePaintWidthCells columns) centered on it,
+    // a horizontal drag extends the plate from that centered plate
+    // out to the cursor in the drag direction
     const int topRow = std::min(mPlateStrokeAnchorCell.y, currentCell.y);
     const auto& P = mPerspectiveParams;
     using PTG = RyuSuite::PerspectiveTileGenerator;
@@ -2852,21 +2851,13 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
         and geom.shear < 0;
     const bool visRight = mPlatePaintRightLean or flip;
     const bool baseCols = (visRight == flip);
-    int colFrom;
-    int colTo;
-    if (currentCell.x >= mPlateStrokeAnchorCell.x)
-    {
-        // dragging right (or a plain click): the anchor is the LEFT
-        // end of the plate, the stroke extends it to the cursor
-        colFrom = mPlateStrokeAnchorCell.x;
-        colTo = std::max(currentCell.x, mPlateStrokeAnchorCell.x);
-    }
-    else
-    {
-        // dragging left: the anchor is the RIGHT end of the plate
-        colFrom = currentCell.x;
-        colTo = mPlateStrokeAnchorCell.x;
-    }
+    // the plate spans mPlatePaintWidthCells columns centered on the
+    // anchor; the stroke extends it to the cursor when dragging
+    const int plateWidth = std::max(mPlatePaintWidthCells, 1);
+    int colFrom = mPlateStrokeAnchorCell.x - (plateWidth - 1) / 2;
+    int colTo = colFrom + plateWidth - 1;
+    colFrom = std::min(colFrom, currentCell.x);
+    colTo = std::max(colTo, currentCell.x);
     colFrom = std::max(colFrom, 0);
     colTo = std::max(colTo, colFrom);
     const auto topVariant = [&](int col, int row) -> int
@@ -3445,9 +3436,10 @@ Editor::drawPerspectiveTilesWindow()
     }
     ImGui::Spacing();
     ImGui::Separator();
-    ImGui::TextDisabled("Plate paint: drag in the level to paint a whole");
-    ImGui::TextDisabled("plate - the tool picks the right kit tile for");
-    ImGui::TextDisabled("every cell (ends, seams, top + front band).");
+    ImGui::TextDisabled("Plate paint: a CLICK paints a whole plate");
+    ImGui::TextDisabled("centered on the clicked cell (width = the");
+    ImGui::TextDisabled("slider below); DRAG extends it to the");
+    ImGui::TextDisabled("cursor - ends, seams, top + front band.");
     const bool plateAvailable
         = mWorld != nullptr
         and mWorld->getTextureRegistry().tileset(
@@ -3490,6 +3482,11 @@ Editor::drawPerspectiveTilesWindow()
     {
         mPlatePaintRightLean = true;
     }
+    // plate width used by a plain click (the plate is centered on
+    // the clicked cell); drags still extend it out to the cursor
+    ImGui::SetNextItemWidth(120.f);
+    ImGui::SliderInt("Plate width cells", &mPlatePaintWidthCells, 1, 32,
+                     "%d");
     if (not plateAvailable)
     {
         ImGui::EndDisabled();
