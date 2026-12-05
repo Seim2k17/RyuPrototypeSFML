@@ -2832,11 +2832,13 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
     indices.clear();
     mTileStrokePlacedParams.clear();
 
-    // ONE plate per click: a plate is a few cells wide (the width
-    // slider, default 2) and k+1 cells tall (the k top-band rows +
-    // the front row below). The CLICKED cell is the plate's CENTER
-    // - horizontally AND vertically. A horizontal drag extends the
-    // plate out to the cursor in the drag direction.
+    // `Plates` plates per click: one plate is TWO cells (the small
+    // start piece + the plate body) and k+1 cells tall (the k top-
+    // band rows + the front row below). The CLICKED cell is the
+    // second cell of the first plate - so the train starts one cell
+    // left of the click, and for uneven plate counts the clicked
+    // cell sits at the middle plate. Vertically the clicked cell is
+    // the plate's center. A drag extends the train to the cursor.
     const auto& P = mPerspectiveParams;
     using PTG = RyuSuite::PerspectiveTileGenerator;
     const RyuSuite::PerspectiveTileGenerator::Geometry geom
@@ -2857,18 +2859,17 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
         and geom.shear < 0;
     const bool visRight = mPlatePaintRightLean or flip;
     const bool baseCols = (visRight == flip);
-    // horizontal: a plain click paints ONE plate - mPlatePaintWidth
-    // cells wide, horizontally centered on the clicked cell (for
-    // even widths the clicked cell is the one left of the middle);
-    // a drag extends the plate out to the cursor
-    // symmetric around the clicked cell: the same number of cells is
-    // painted left and right of the clicked cell (pixel-exact
-    // centering). Grid-snapped tiles force an ODD cell count, so even
-    // slider values round up to the next odd width.
-    const int plateWidth = std::max(mPlatePaintWidthCells, 2);
-    const int half = plateWidth / 2;
-    int colFrom = mPlateStrokeAnchorCell.x - half;
-    int colTo = mPlateStrokeAnchorCell.x + half;
+    // horizontal: a plate is TWO cells - the small start piece in its
+    // first cell and the plate's body in the second. A plain click
+    // paints `Plates` plates as one continuous train: the clicked
+    // cell is the SECOND cell of the first plate (its start piece
+    // sits one cell left of it), so N plates span N+1 cell columns:
+    // start piece cell, then one body cell per plate. For an uneven
+    // N the clicked cell therefore sits at the middle plate. A drag
+    // extends the train out to the cursor.
+    const int plateCount = std::max(mPlatePaintPlateCount, 1);
+    int colFrom = mPlateStrokeAnchorCell.x - 1;
+    int colTo = mPlateStrokeAnchorCell.x - 1 + plateCount;
     colFrom = std::min(colFrom, currentCell.x);
     colTo = std::max(colTo, currentCell.x);
     colFrom = std::max(colFrom, 0);
@@ -3449,10 +3450,10 @@ Editor::drawPerspectiveTilesWindow()
     }
     ImGui::Spacing();
     ImGui::Separator();
-    ImGui::TextDisabled("Plate paint: a CLICK paints ONE whole");
-    ImGui::TextDisabled("plate CENTERED on the clicked cell - the");
-    ImGui::TextDisabled("same number of cells left and right of it;");
-    ImGui::TextDisabled("DRAG extends it horizontally to the cursor.");
+    ImGui::TextDisabled("Plate paint: a CLICK paints `Plates` plates");
+    ImGui::TextDisabled("as one train - one plate is 2 cells (start");
+    ImGui::TextDisabled("piece + body); the clicked cell is the 2nd");
+    ImGui::TextDisabled("cell of the 1st plate. DRAG extends it.");
     const bool plateAvailable
         = mWorld != nullptr
         and mWorld->getTextureRegistry().tileset(
@@ -3495,13 +3496,11 @@ Editor::drawPerspectiveTilesWindow()
     {
         mPlatePaintRightLean = true;
     }
-    // how many cells wide a clicked plate is (minimum 2: start +
-    // end piece); the painted plate is always symmetric around the
-    // clicked cell - even values round up to the next odd width
-    // (e.g. 2 paints 3 cells: one left, clicked cell, one right)
+    // how many plates a click paints (each plate is 2 cells: the
+    // small start piece + the body); N plates span N+1 cell columns
+    // as one continuous train starting one cell left of the click
     ImGui::SetNextItemWidth(120.f);
-    ImGui::SliderInt("Plate width cells", &mPlatePaintWidthCells, 2, 32,
-                     "%d");
+    ImGui::SliderInt("Plates", &mPlatePaintPlateCount, 1, 16, "%d");
     if (not plateAvailable)
     {
         ImGui::EndDisabled();

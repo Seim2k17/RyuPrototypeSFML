@@ -230,11 +230,11 @@ class Editor
     /// perspective direction of plate painting: sheared right = the
     /// mirrored kit (cols 5-8), sheared left = cols 0-4
     bool mPlatePaintRightLean{false};
-    /// plate paint: how many cells wide a clicked plate is; the
-    /// painted plate is always symmetric around the clicked cell
-    /// (even values round up to the next odd width, since grid-
-    /// snapped tiles cannot be centered on a cell for even widths)
-    int mPlatePaintWidthCells{2};
+    /// plate paint: how many plates a click paints; one plate is
+    /// TWO cells (the small start piece + the plate body), so N
+    /// plates span N+1 cell columns - the clicked cell is the
+    /// second cell of the first plate
+    int mPlatePaintPlateCount{1};
     /// grid cell the plate stroke started in (top band anchor)
     sf::Vector2i mPlateStrokeAnchorCell{0, 0};
     /// repaints the plate of the current stroke (anchor cell .. \p
