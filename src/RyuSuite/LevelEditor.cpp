@@ -3542,8 +3542,14 @@ Editor::drawPerspectiveTilesWindow()
         }
     }
 
-    // live preview of the generated tileset, scaled up (blockout tiles
-    // are small); clickable to pick the full-cube tile as the brush
+    // live previews of the generated tileset, scaled up (blockout
+    // tiles are small): the RAW KIT first - hovering it marks the
+    // kit tile under the mouse in the editor's orange marker colour
+    // and names it; a click picks that tile as the brush. Below it an
+    // ASSEMBLED PLATE TRAIN preview shows how plate paint composes
+    // the kit tiles - hovering a cell marks it and names the kit tile
+    // it is built from (a mapping aid for replacing blockout with
+    // real art later)
     if (mWorld != nullptr)
     {
         const sf::Texture* texture
@@ -3554,19 +3560,159 @@ Editor::drawPerspectiveTilesWindow()
             const sf::Vector2u size = texture->getSize();
             if (size.x > 0 and size.y > 0)
             {
-                const float scale = std::min(360.f / size.x, 128.f / size.y);
-                sf::Sprite sprite(*texture);
-                if (ImGui::ImageButton("perspective_preview", sprite,
-                                       { size.x * scale, size.y * scale }))
+                const auto& P = mPerspectiveParams;
+                using PTG = RyuSuite::PerspectiveTileGenerator;
+                const PTG::Geometry geom = PTG::computeGeometry(P);
+                const int tw = std::max(P.tileWidthPx, 1);
+                const int th = std::max(P.tileHeightPx, 1);
+                const int cols = static_cast<int>(size.x) / tw;
+                int k = (cols >= 9 and (cols - 3) % 6 == 0)
+                    ? (cols - 3) / 6
+                    : std::max(geom.topRows, 1);
+                // descriptive name of one kit column (see the kit
+                // layout comment in PerspectiveTiles.h)
+                const auto kitTileName = [&](int c) -> std::string
                 {
-                    mEditTextureId = mPerspectiveParams.tilesetId;
-                    mEditTileCol = 0;
-                    mEditTileRow = 0;
-                    if (tileToolActive()) { syncTileGridToBrush(); }
+                    static constexpr const char* kind[3]
+                        = { "start", "full", "end" };
+                    if (c < 3 * k)
+                    {
+                        return fmt::format(
+                            "top band row {} (from bottom): {}",
+                            c / 3, kind[c % 3]);
+                    }
+                    if (c == 3 * k)
+                    {
+                        return std::string("front: frontStart");
+                    }
+                    if (c == 3 * k + 1)
+                    {
+                        return std::string("front: frontFull");
+                    }
+                    if (c < 6 * k + 2)
+                    {
+                        const int m = c - (3 * k + 2);
+                        return fmt::format(
+                            "mirrored top band row {} (from bottom): "
+                            "{}",
+                            m / 3, kind[m % 3]);
+                    }
+                    return std::string("front: frontStartM");
+                };
+                sf::Sprite sprite(*texture);
+                ImDrawList* drawList = ImGui::GetWindowDrawList();
+                // the editor's tool/marker orange
+                const ImU32 marker = ImGui::GetColorU32(
+                    ImVec4(1.f, 0.55f, 0.f, 0.40f));
+
+                // raw kit preview, scaled up; hover marks the kit
+                // tile, click picks it as the brush
+                const float scale
+                    = std::min(360.f / size.x, 128.f / size.y);
+                const ImVec2 kitSize{ size.x * scale, size.y * scale };
+                ImGui::Image(sprite, kitSize);
+                const ImVec2 kitMin = ImGui::GetItemRectMin();
+                const ImVec2 kitMax = ImGui::GetItemRectMax();
+                const ImVec2 mouse = ImGui::GetIO().MousePos;
+                int hoverKitCol = -1;
+                if (mouse.x >= kitMin.x and mouse.x < kitMax.x
+                    and mouse.y >= kitMin.y and mouse.y < kitMax.y)
+                {
+                    hoverKitCol = std::clamp(
+                        static_cast<int>(
+                            (mouse.x - kitMin.x) / (tw * scale)),
+                        0, std::max(cols - 1, 0));
+                    drawList->AddRectFilled(
+                        { kitMin.x + hoverKitCol * tw * scale, kitMin.y },
+                        { kitMin.x + (hoverKitCol + 1) * tw * scale,
+                          kitMax.y },
+                        marker);
                 }
                 if (ImGui::IsItemHovered())
                 {
-                    ImGui::SetTooltip("Pick the full-cube tile as brush");
+                    if (hoverKitCol >= 0)
+                    {
+                        ImGui::SetTooltip(
+                            "kit col %d: %s - click to pick as brush",
+                            hoverKitCol,
+                            kitTileName(hoverKitCol).c_str());
+                    }
+                    if (hoverKitCol >= 0 and ImGui::IsItemClicked())
+                    {
+                        mEditTextureId = P.tilesetId;
+                        mEditTileCol = hoverKitCol;
+                        mEditTileRow = 0;
+                        if (tileToolActive()) { syncTileGridToBrush(); }
+                    }
+                }
+
+                // assembled plate train preview: 3 plates = 4 cell
+                // columns, composed exactly like plate paint places
+                // them (same variant choice per cell)
+                ImGui::Spacing();
+                ImGui::TextDisabled(
+                    "assembled plate train (3 plates) - hover a "
+                    "cell:");
+                const int trainCols = 4;
+                const float cellScale = std::min(
+                    360.f / (trainCols * tw),
+                    160.f / ((k + 1) * th));
+                const ImVec2 cellSize{ tw * cellScale, th * cellScale };
+                const bool flip = geom.shear < 0;
+                const bool visRight = mPlatePaintRightLean or flip;
+                const bool baseCols = (visRight == flip);
+                const int startCol = visRight ? trainCols - 1 : 0;
+                const int endCol = visRight ? 0 : trainCols - 1;
+                for (int row = 0; row <= k; ++row)
+                {
+                    for (int col = 0; col < trainCols; ++col)
+                    {
+                        int kitCol;
+                        if (row < k)
+                        {
+                            // band row counted from the band bottom
+                            const int r = (k - 1) - row;
+                            if (col == startCol)
+                            {
+                                kitCol = baseCols
+                                    ? PTG::topStartIndex(P, r)
+                                    : PTG::topStartMIndex(P, r);
+                            }
+                            else if (col == endCol)
+                            {
+                                kitCol = baseCols
+                                    ? PTG::topEndIndex(P, r)
+                                    : PTG::topEndMIndex(P, r);
+                            }
+                            else
+                            {
+                                kitCol = baseCols
+                                    ? PTG::topFullIndex(P, r)
+                                    : PTG::topFullMIndex(P, r);
+                            }
+                        }
+                        else
+                        {
+                            kitCol = col == startCol
+                                ? (baseCols ? PTG::frontStartIndex(P)
+                                            : PTG::frontStartMIndex(P))
+                                : PTG::frontFullIndex(P);
+                        }
+                        sprite.setTextureRect(
+                            sf::IntRect({ kitCol * tw, 0 }, { tw, th }));
+                        ImGui::Image(sprite, cellSize);
+                        if (ImGui::IsItemHovered())
+                        {
+                            const ImVec2 cellMin = ImGui::GetItemRectMin();
+                            const ImVec2 cellMax = ImGui::GetItemRectMax();
+                            drawList->AddRectFilled(cellMin, cellMax,
+                                                    marker);
+                            ImGui::SetTooltip(
+                                "plate cell (%d, %d): %s", col, row,
+                                kitTileName(kitCol).c_str());
+                        }
+                        if (col < trainCols - 1) { ImGui::SameLine(); }
+                    }
                 }
             }
         }
