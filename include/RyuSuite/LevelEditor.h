@@ -345,6 +345,9 @@ class Editor
     /// applies the texture edit buffers (id + tile) to \p index of the
     /// selected level; one undoable Edit entry, recreates the body
     void applyTextureEditTo(int index);
+    /// shifts one object of the multi-selection by the position fields'
+    /// delta (undoable, one entry per object - like applyTextureEditTo)
+    void applyPositionShiftTo(int index, const sf::Vector2f& deltaPx);
     /// pushes the multi-selection's body ids into the renderer highlight
     void syncMultiSelectionHighlight();
     /// per-tile collision of a (semantic-resolved) tile -> hull parts
@@ -473,6 +476,15 @@ class Editor
     bool tileCellOccupied(const sf::Vector2f& centerPx) const;
     /// syncs the grid overlay cell size to the current brush tile + shows it
     void syncTileGridToBrush();
+    /// whole-plate cell size for the grid preview while plate paint is
+    /// active: a plate is 2 cells wide and k+1 cells tall (k = the kit's
+    /// band rows); falls back to the current parameters when the brush
+    /// is no kit; returns {0,0} when nothing can be derived
+    sf::Vector2i plateGridCellSize() const;
+    /// the cell size the grid OVERLAY shows: the plate size while plate
+    /// paint is active, the configured grid cell size otherwise (the
+    /// painting logic always snaps to mGridCell*)
+    sf::Vector2f gridOverlayCellSize() const;
     /// begins a paint/erase stroke (left/right button resp.)
     void beginTileStroke(bool erase, const sf::Vector2f& posPx);
     /// paints/erases every grid cell on the line posPx..prevPx (drag)

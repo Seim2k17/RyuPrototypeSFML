@@ -587,6 +587,26 @@ Editor::applyTextureEditTo(int index)
     }
 }
 
+void
+Editor::applyPositionShiftTo(int index, const sf::Vector2f& deltaPx)
+{
+    if (not mWorld) { return; }
+    auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    if (index < 0 or index >= static_cast<int>(objects.size())) { return; }
+    auto& object = objects.at(index);
+    const UndoEntry undoEntry{ mSelectedLevel, index, UndoEntry::Kind::Edit,
+                               object, object };
+    object.mPosition.x += Converter::pixelsToMeters(deltaPx.x);
+    object.mPosition.y += Converter::pixelsToMeters(deltaPx.y);
+    mWorld->updateSceneObject(object.mPhysicsBodyId);
+    UndoEntry entry = undoEntry;
+    entry.after = object;
+    if (objectStatesDiffer(entry.before, entry.after))
+    {
+        pushUndoEntry(entry);
+    }
+}
+
 std::vector<std::vector<b2Vec2>>
 Editor::collisionPartsFor(const std::string& textureId, int tileCol, int tileRow,
                            const sf::Vector2f& objectSizePx,
@@ -692,9 +712,21 @@ Editor::applyEdits()
 
     // multi-selection (shift-click rows): the picked texture/tile goes to
     // EVERY selected row at once, one undoable Edit entry per object; the
+    // position fields move the WHOLE selection at once: the entered
+    // position (relative from 0,0) shifts every selected object by the
+    // same delta, so the selection's internal layout stays intact; the
     // other edit fields keep editing the singly selected object below
     if (not mMultiSelectedIndices.empty())
     {
+        std::optional<sf::Vector2f> groupDeltaPx;
+        if (mSelectedIndex >= 0
+            and mSelectedIndex < static_cast<int>(objects.size()))
+        {
+            const auto& anchor = objects.at(mSelectedIndex);
+            groupDeltaPx = sf::Vector2f(
+                mEditPositionX - Converter::metersToPixels(anchor.mPosition.x),
+                mEditPositionY - Converter::metersToPixels(anchor.mPosition.y));
+        }
         int texturized = 0;
         for (const int index : mMultiSelectedIndices)
         {
@@ -704,11 +736,16 @@ Editor::applyEdits()
                 continue;
             }
             applyTextureEditTo(index);
+            if (groupDeltaPx.has_value()
+                and (groupDeltaPx->x != 0.f or groupDeltaPx->y != 0.f))
+            {
+                applyPositionShiftTo(index, *groupDeltaPx);
+            }
             ++texturized;
         }
         syncMultiSelectionHighlight();
-        fmt::print("LevelEditor: applied the texture to {} selected "
-                   "object(s).\n",
+        fmt::print("LevelEditor: applied texture and position to {} "
+                   "selected object(s).\n",
                    texturized);
         if (mSelectedIndex < 0
             or mSelectedIndex >= static_cast<int>(objects.size()))
@@ -2603,6 +2640,60 @@ Editor::tileCellOccupied(const sf::Vector2f& centerPx) const
     return false;
 }
 
+sf::Vector2i
+Editor::plateGridCellSize() const
+{
+    if (mWorld == nullptr) { return {}; }
+    auto& registry = mWorld->getTextureRegistry();
+    int tw = 0;
+    int th = 0;
+    int k = 0;
+    // a perspective KIT picked as the brush wins (same resolution as
+    // plate painting itself): its own layout decides the plate size
+    const auto kitOf = [&](const std::string& id) -> bool
+    {
+        const auto* info = registry.tileset(id);
+        const auto* texture = registry.texture(id);
+        if (info == nullptr or texture == nullptr) { return false; }
+        if (info->tileWidth <= 0 or info->tileHeight <= 0) { return false; }
+        const int cols = static_cast<int>(texture->getSize().x)
+            / info->tileWidth;
+        // perspective kit layout: 6k+3 columns
+        if (cols < 9 or (cols - 3) % 6 != 0) { return false; }
+        tw = info->tileWidth;
+        th = info->tileHeight;
+        k = (cols - 3) / 6;
+        return true;
+    };
+    if (mEditTextureId.empty() or not kitOf(mEditTextureId))
+    {
+        // no kit brush: the current parameters' kit shape
+        using PTG = RyuSuite::PerspectiveTileGenerator;
+        const PTG::Geometry geom = PTG::computeGeometry(mPerspectiveParams);
+        tw = std::max(mPerspectiveParams.tileWidthPx, 1);
+        th = std::max(mPerspectiveParams.tileHeightPx, 1);
+        k = std::max(geom.topRows, 1);
+    }
+    // one plate: 2 cells wide (start piece + body) x k+1 cells tall
+    return { 2 * tw, (k + 1) * th };
+}
+
+sf::Vector2f
+Editor::gridOverlayCellSize() const
+{
+    if (mPlatePaintActive)
+    {
+        const sf::Vector2i plate = plateGridCellSize();
+        if (plate.x > 0 and plate.y > 0)
+        {
+            return { static_cast<float>(plate.x),
+                     static_cast<float>(plate.y) };
+        }
+    }
+    return { static_cast<float>(std::max(mGridCellWidth, 4)),
+             static_cast<float>(std::max(mGridCellHeight, 4)) };
+}
+
 void
 Editor::syncTileGridToBrush()
 {
@@ -2622,9 +2713,10 @@ Editor::syncTileGridToBrush()
     // same overlay update as the grid controls (cell size + color + show)
     const sf::Color color = mGridColorIndex == 1 ? sf::Color(0, 255, 0, 90)
                                                  : sf::Color(255, 0, 0, 90);
-    mWorld->setGridOverlay(true, { static_cast<float>(mGridCellWidth),
-                                   static_cast<float>(mGridCellHeight) },
-                           color);
+    // plate paint mode: the grid preview shows whole PLATES (2 cells
+    // wide, k+1 cells tall), not single tiles - the painting itself
+    // still snaps to the tile size (mGridCell* stays the tile size)
+    mWorld->setGridOverlay(true, gridOverlayCellSize(), color);
 }
 
 void
@@ -3482,13 +3574,10 @@ Editor::setTestPlaying(bool active)
         mShowGrid = mGridShownBeforeTest;
         if (mShowGrid && mWorld != nullptr)
         {
-            const sf::Vector2f cellSizePx{
-                static_cast<float>(std::max(mGridCellWidth, 4)),
-                static_cast<float>(std::max(mGridCellHeight, 4))};
             const sf::Color color = mGridColorIndex == 1
                                         ? sf::Color(0, 255, 0, 90)
                                         : sf::Color(255, 0, 0, 90);
-            mWorld->setGridOverlay(true, cellSizePx, color);
+            mWorld->setGridOverlay(true, gridOverlayCellSize(), color);
         }
         fmt::print("LevelEditor: play-in-editor stopped.\n");
     }
@@ -3980,6 +4069,12 @@ Editor::drawPerspectiveTilesWindow()
                 syncTileGridToBrush();
             }
         }
+        else
+        {
+            // leaving plate paint: the grid preview returns to the
+            // tile size
+            syncTileGridToBrush();
+        }
     }
     if (ImGui::RadioButton("Sheared left##plate",
                            not mPlatePaintRightLean))
@@ -4066,13 +4161,10 @@ Editor::drawGridControls()
         auto updateGrid = [&]()
         {
             if (mWorld == nullptr) { return; }
-            const sf::Vector2f cellSizePx{
-                static_cast<float>(std::max(mGridCellWidth, 4)),
-                static_cast<float>(std::max(mGridCellHeight, 4))};
             const sf::Color color = mGridColorIndex == 1
                                         ? sf::Color(0, 255, 0, 90)
                                         : sf::Color(255, 0, 0, 90);
-            mWorld->setGridOverlay(mShowGrid, cellSizePx, color);
+            mWorld->setGridOverlay(mShowGrid, gridOverlayCellSize(), color);
         };
 
         if (ImGui::Checkbox("Enable grid", &mShowGrid)) { updateGrid(); }
@@ -4924,6 +5016,13 @@ Editor::drawObjectDetails(SceneObjectPhysicsParameters *object)
                          "%.3f", enterFlags))
     {
         applyOnEnter = true;
+    }
+    if (not mMultiSelectedIndices.empty())
+    {
+        // the entered position is relative from 0,0 and moves the whole
+        // multi-selection at once (same delta for every object)
+        ImGui::TextDisabled("Pos fields move all %d selected objects",
+            static_cast<int>(mMultiSelectedIndices.size()));
     }
     if (ImGui::DragFloat("Angle", &mEditAngle, 1.f, -360.f, 360.f,
                          "%.3f", enterFlags))
