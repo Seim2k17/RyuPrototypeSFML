@@ -2370,6 +2370,8 @@ Editor::saveEditorSettings()
           {"gridAspectY", mReferenceGridAspectY},
           {"gridThickness", mReferenceGridThickness},
           {"gridAlpha", mReferenceGridAlpha},
+          {"gridOffsetX", mReferenceGridOffset.x},
+          {"gridOffsetY", mReferenceGridOffset.y},
           {"gridColor", nlohmann::json::array(
             { mReferenceGridColor.x, mReferenceGridColor.y,
               mReferenceGridColor.z })}}} };
@@ -2441,6 +2443,9 @@ Editor::loadEditorSettings()
                 reference.value("gridThickness", 1.f), 0.5f, 8.f);
             mReferenceGridAlpha = std::clamp(
                 reference.value("gridAlpha", 0.75f), 0.f, 1.f);
+            mReferenceGridOffset = ImVec2(
+                reference.value("gridOffsetX", 0.f),
+                reference.value("gridOffsetY", 0.f));
             if (reference.contains("gridColor")
                 && reference["gridColor"].is_array()
                 && reference["gridColor"].size() == 3)
@@ -3231,6 +3236,12 @@ Editor::drawReferenceImageWindow()
             // the effective ratio is informative in both modes
             ImGui::TextDisabled("Aspect ratio: %.3f : 1",
                 mReferenceGridCellWidth / mReferenceGridCellHeight);
+            ImGui::TextDisabled("Alt-drag the image to move the grid");
+            ImGui::SameLine();
+            if (ImGui::Button("Reset offset##reference"))
+            {
+                mReferenceGridOffset = ImVec2(0.f, 0.f);
+            }
             ImGui::ColorEdit3("Grid color##reference", &mReferenceGridColor.x);
             ImGui::SliderFloat("Line thickness##reference",
                                &mReferenceGridThickness, 0.5f, 8.f, "%.1f px");
@@ -3268,20 +3279,46 @@ Editor::drawReferenceImageWindow()
                 // cell size on screen: both dimensions scale with the zoom
                 const float cellW = mReferenceGridCellWidth * mReferenceZoom;
                 const float cellH = mReferenceGridCellHeight * mReferenceZoom;
+                // Alt-drag shifts the whole grid origin, for reference
+                // backgrounds that do not start at the game's origin
+                const bool altHeld = ImGui::IsKeyDown(ImGuiKey_LeftAlt)
+                    || ImGui::IsKeyDown(ImGuiKey_RightAlt);
+                if (mReferenceGridDragging)
+                {
+                    const ImVec2 drag = ImGui::GetIO().MouseDelta;
+                    mReferenceGridOffset.x += drag.x / mReferenceZoom;
+                    mReferenceGridOffset.y += drag.y / mReferenceZoom;
+                    if (not ImGui::IsMouseDown(ImGuiMouseButton_Left)
+                        || not altHeld)
+                    {
+                        mReferenceGridDragging = false;
+                    }
+                }
+                else if (altHeld && ImGui::IsItemHovered()
+                    && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                {
+                    mReferenceGridDragging = true;
+                }
                 if (cellW >= 1.f && cellH >= 1.f)
                 {
+                    // the offset is periodic with the cell size: only its
+                    // wrapped remainder places the first grid line
+                    const float offX = std::fmod(
+                        mReferenceGridOffset.x * mReferenceZoom, cellW);
+                    const float offY = std::fmod(
+                        mReferenceGridOffset.y * mReferenceZoom, cellH);
                     const auto col = IM_COL32(
                         static_cast<int>(mReferenceGridColor.x * 255.f),
                         static_cast<int>(mReferenceGridColor.y * 255.f),
                         static_cast<int>(mReferenceGridColor.z * 255.f),
                         static_cast<int>(mReferenceGridAlpha * 255.f));
                     ImDrawList* drawList = ImGui::GetWindowDrawList();
-                    for (float x = rectMin.x + cellW; x < rectMax.x; x += cellW)
+                    for (float x = rectMin.x + offX; x < rectMax.x; x += cellW)
                     {
                         drawList->AddLine(ImVec2(x, rectMin.y),
                             ImVec2(x, rectMax.y), col, mReferenceGridThickness);
                     }
-                    for (float y = rectMin.y + cellH; y < rectMax.y; y += cellH)
+                    for (float y = rectMin.y + offY; y < rectMax.y; y += cellH)
                     {
                         drawList->AddLine(ImVec2(rectMin.x, y),
                             ImVec2(rectMax.x, y), col, mReferenceGridThickness);
@@ -3305,7 +3342,9 @@ Editor::drawReferenceImageWindow()
                     static_cast<float>(sizePx.x));
                 rel.y = std::clamp(rel.y, 0.f,
                     static_cast<float>(sizePx.y));
-                if (ImGui::IsItemHovered())
+                if (ImGui::IsItemHovered()
+                    && not (ImGui::IsKeyDown(ImGuiKey_LeftAlt)
+                        || ImGui::IsKeyDown(ImGuiKey_RightAlt)))
                 {
                     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                     {
@@ -3373,7 +3412,9 @@ Editor::drawReferenceImageWindow()
                 && not mReferenceRulerEnabled)
             {
                 ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)
+                    && not (ImGui::IsKeyDown(ImGuiKey_LeftAlt)
+                        || ImGui::IsKeyDown(ImGuiKey_RightAlt)))
                 {
                     mReferencePanning = true;
                     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);

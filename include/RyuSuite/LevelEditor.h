@@ -226,6 +226,12 @@ class Editor
     float mReferenceGridThickness{1.f};
     /// grid line opacity (separate from the image opacity)
     float mReferenceGridAlpha{0.75f};
+    /// grid origin offset in image pixels: Alt-drag on the image shifts
+    /// the whole grid, for reference backgrounds that do not start at the
+    /// game's origin
+    ImVec2 mReferenceGridOffset{0.f, 0.f};
+    /// true while the grid is being Alt-dragged around
+    bool mReferenceGridDragging{false};
     /// ruler tool: while enabled, a click-drag on the image draws a
     /// measurement line with its pixel length and the pixel angle from
     /// the ground (horizontal); the measurement stays visible until the
