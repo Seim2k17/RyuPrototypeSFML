@@ -203,6 +203,19 @@ class Editor
     float mReferenceZoom{1.f};
     float mReferenceOpacity{1.f};
     std::unique_ptr<ImGui::FileBrowser> mReferenceFileBrowser;
+    /// player-screen grid overlay drawn on top of the reference image:
+    /// cells keep the 640x360 (16:9) aspect ratio, so each cell shows
+    /// what would fit on a player's screen
+    bool mReferenceGridEnabled{false};
+    /// cell width in reference-image pixels (cell height derives from the
+    /// 640x360 ratio)
+    float mReferenceGridCellWidth{640.f};
+    /// grid line colour (alpha comes from mReferenceGridAlpha)
+    ImVec4 mReferenceGridColor{0.2f, 1.f, 0.2f, 1.f};
+    /// grid line thickness in screen pixels
+    float mReferenceGridThickness{1.f};
+    /// grid line opacity (separate from the image opacity)
+    float mReferenceGridAlpha{0.75f};
 
     /// loads the reference image from a file path (logs on failure)
     void loadReferenceImage(const std::string& path);

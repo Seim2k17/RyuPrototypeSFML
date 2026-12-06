@@ -2360,7 +2360,14 @@ Editor::saveEditorSettings()
          {{"path", mReferencePath},
           {"zoom", mReferenceZoom},
           {"opacity", mReferenceOpacity},
-          {"visible", mShowReferenceImage}}} };
+          {"visible", mShowReferenceImage},
+          {"gridEnabled", mReferenceGridEnabled},
+          {"gridCellWidth", mReferenceGridCellWidth},
+          {"gridThickness", mReferenceGridThickness},
+          {"gridAlpha", mReferenceGridAlpha},
+          {"gridColor", nlohmann::json::array(
+            { mReferenceGridColor.x, mReferenceGridColor.y,
+              mReferenceGridColor.z })}}} };
     settings["perspectiveTiles"] = {
         {"id", mPerspectiveParams.tilesetId},
         {"tileWidth", mPerspectiveParams.tileWidthPx},
@@ -2406,6 +2413,23 @@ Editor::loadEditorSettings()
             mReferenceOpacity =
                 std::clamp(reference.value("opacity", 1.f), 0.1f, 1.f);
             mShowReferenceImage = reference.value("visible", false);
+            mReferenceGridEnabled = reference.value("gridEnabled", false);
+            mReferenceGridCellWidth = std::clamp(
+                reference.value("gridCellWidth", 640.f), 32.f, 2560.f);
+            mReferenceGridThickness = std::clamp(
+                reference.value("gridThickness", 1.f), 0.5f, 8.f);
+            mReferenceGridAlpha = std::clamp(
+                reference.value("gridAlpha", 0.75f), 0.f, 1.f);
+            if (reference.contains("gridColor")
+                && reference["gridColor"].is_array()
+                && reference["gridColor"].size() == 3)
+            {
+                const auto& gridColor = reference["gridColor"];
+                mReferenceGridColor = ImVec4(
+                    std::clamp(gridColor[0].get<float>(), 0.f, 1.f),
+                    std::clamp(gridColor[1].get<float>(), 0.f, 1.f),
+                    std::clamp(gridColor[2].get<float>(), 0.f, 1.f), 1.f);
+            }
             const std::string path = reference.value("path", "");
             if (not path.empty())
             {
@@ -3108,6 +3132,20 @@ Editor::drawReferenceImageWindow()
         ImGui::SliderFloat("Opacity##reference", &mReferenceOpacity, 0.1f,
                            1.f);
 
+        // player-screen grid overlay: cells of 640x360 aspect ratio on
+        // top of the image show what would fit on a player's screen
+        ImGui::Checkbox("Grid##reference", &mReferenceGridEnabled);
+        if (mReferenceGridEnabled)
+        {
+            ImGui::SliderFloat("Cell width##reference", &mReferenceGridCellWidth,
+                               32.f, 2560.f, "%.0f px");
+            ImGui::ColorEdit3("Grid color##reference", &mReferenceGridColor.x);
+            ImGui::SliderFloat("Line thickness##reference",
+                               &mReferenceGridThickness, 0.5f, 8.f, "%.1f px");
+            ImGui::SliderFloat("Grid alpha##reference", &mReferenceGridAlpha,
+                               0.f, 1.f);
+        }
+
         // the image itself: child region = the window's free area, so
         // resizing the window resizes the view; scrollbars pan the
         // image - and the image can also be grabbed and dragged around
@@ -3121,6 +3159,37 @@ Editor::drawReferenceImageWindow()
                 ImVec2(static_cast<float>(sizePx.x) * mReferenceZoom,
                        static_cast<float>(sizePx.y) * mReferenceZoom),
                 tint);
+
+            // the grid is drawn straight into the image item's rect, so it
+            // zooms and pans together with the image
+            if (mReferenceGridEnabled)
+            {
+                const ImVec2 rectMin = ImGui::GetItemRectMin();
+                const ImVec2 rectMax = ImGui::GetItemRectMax();
+                // cell size on screen: the width scales with the zoom, the
+                // height keeps the 640x360 (16:9) aspect ratio
+                const float cellW = mReferenceGridCellWidth * mReferenceZoom;
+                const float cellH = cellW * (360.f / 640.f);
+                if (cellW >= 1.f && cellH >= 1.f)
+                {
+                    const auto col = IM_COL32(
+                        static_cast<int>(mReferenceGridColor.x * 255.f),
+                        static_cast<int>(mReferenceGridColor.y * 255.f),
+                        static_cast<int>(mReferenceGridColor.z * 255.f),
+                        static_cast<int>(mReferenceGridAlpha * 255.f));
+                    ImDrawList* drawList = ImGui::GetWindowDrawList();
+                    for (float x = rectMin.x + cellW; x < rectMax.x; x += cellW)
+                    {
+                        drawList->AddLine(ImVec2(x, rectMin.y),
+                            ImVec2(x, rectMax.y), col, mReferenceGridThickness);
+                    }
+                    for (float y = rectMin.y + cellH; y < rectMax.y; y += cellH)
+                    {
+                        drawList->AddLine(ImVec2(rectMin.x, y),
+                            ImVec2(rectMax.x, y), col, mReferenceGridThickness);
+                    }
+                }
+            }
 
             // pan mode: left-click the image, keep the button pressed and
             // drag; the child region scrolls with the mouse movement
