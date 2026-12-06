@@ -2812,10 +2812,11 @@ Editor::beginTileStroke(bool erase, const sf::Vector2f& posPx)
         }
         syncTileGridToBrush();
         // every paint stroke gets its own list group: all tiles placed
-        // until the mouse is released end up together in the object list
-        // (erase strokes never create a group)
-        mPaintStrokeGroupId = createObjectGroup(
-            mPlatePaintActive ? "plate" : "tiles");
+        // until the mouse is released end up together in the object
+        // list; it is created lazily with the FIRST tile actually
+        // placed (see placeTileAt), so a stroke that ends up painting
+        // nothing never leaves a phantom group behind (erase strokes
+        // never create a group)
     }
     mTileStrokeActive = true;
     mTileStrokeErase = erase;
@@ -2946,7 +2947,16 @@ Editor::placeTileAt(const sf::Vector2f& cellCenterPx)
         { static_cast<float>(rect.size.x), static_cast<float>(rect.size.y) },
         hasPhysics);
     object.mHasPhysics = hasPhysics;
-    // stroke tiles join the stroke's auto-created list group
+    // stroke tiles join the stroke's auto-created list group; it is
+    // created with the first tile actually placed - an empty stroke
+    // (e.g. a plate drag outside the level bounds) never leaves a
+    // phantom group in the objects list
+    if (mTileStrokeActive and not mTileStrokeErase
+        and mPaintStrokeGroupId.empty())
+    {
+        mPaintStrokeGroupId = createObjectGroup(
+            mPlatePaintActive ? "plate" : "tiles");
+    }
     object.mGroupId = mPaintStrokeGroupId;
     auto& added = mWorld->addSceneObject(level, std::move(object));
     auto& objects = mWorld->getSceneObjects().at(level);
@@ -3134,6 +3144,11 @@ Editor::eraseTileAt(const sf::Vector2f& cellCenterPx)
     const float cellW = static_cast<float>(std::max(mGridCellWidth, 1));
     const float cellH = static_cast<float>(std::max(mGridCellHeight, 1));
     std::vector<int> candidates;
+    // the target cell's rect: everything the new tile would cover
+    const float cellMinX = cellCenterPx.x - cellW / 2.f;
+    const float cellMaxX = cellCenterPx.x + cellW / 2.f;
+    const float cellMinY = cellCenterPx.y - cellH / 2.f;
+    const float cellMaxY = cellCenterPx.y + cellH / 2.f;
     for (int i = 0; i < static_cast<int>(objects.size()); ++i)
     {
         const auto& object = objects.at(i);
@@ -3141,13 +3156,20 @@ Editor::eraseTileAt(const sf::Vector2f& cellCenterPx)
         const float oy = Converter::metersToPixels(object.mPosition.y);
         const float ow = Converter::metersToPixels(object.mSize.x);
         const float oh = Converter::metersToPixels(object.mSize.y);
-        // only tile-sized objects whose center lies in this cell are
-        // erasable: big manually built geometry (floors, walls) survives
-        const bool inCell = std::abs(ox - cellCenterPx.x) <= cellW / 2.f
-            and std::abs(oy - cellCenterPx.y) <= cellH / 2.f;
-        const bool tileSized = std::abs(ow - cellW) <= 1.f
-            and std::abs(oh - cellH) <= 1.f;
-        if (inCell and tileSized) { candidates.push_back(i); }
+        // erasable: objects placed by the tile tools - recognizable by
+        // their auto-generated "tile_" name (plain strokes AND plate
+        // paint) - that OVERLAP the target cell, whatever tile size
+        // they were painted with: painting over a plate with a brush
+        // of another cell size must still clear the plate's tiles.
+        // Big manually built geometry (floors, walls) keeps its own
+        // name and always survives; tiles only touching the cell's
+        // border do not overlap it and stay
+        const bool paintedTile = object.mName.starts_with("tile_");
+        const bool overlapsCell = ox + ow / 2.f > cellMinX
+            and ox - ow / 2.f < cellMaxX
+            and oy + oh / 2.f > cellMinY
+            and oy - oh / 2.f < cellMaxY;
+        if (paintedTile and overlapsCell) { candidates.push_back(i); }
     }
     // remove descending: earlier recorded indices stay valid
     for (int k = static_cast<int>(candidates.size()) - 1; k >= 0; --k)
