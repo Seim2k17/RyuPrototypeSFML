@@ -215,10 +215,11 @@ class Editor
     /// true = aspect-ratio mode (height follows the width), false = free
     /// size mode (width and height editable independently)
     bool mReferenceGridLockAspect{true};
-    /// cell aspect ratio (height / width); 9/16 = the 640x360 player
-    /// screen; captured from the current cell size when the lock is turned
-    /// on and read-only afterwards
-    float mReferenceGridAspect{9.f / 16.f};
+    /// cell aspect ratio as an editable X:Y pair (e.g. 16:9 = the
+    /// 640x360 player screen); editable in aspect-ratio mode, derived
+    /// from the current cell size when the lock is turned on
+    float mReferenceGridAspectX{16.f};
+    float mReferenceGridAspectY{9.f};
     /// grid line colour (alpha comes from mReferenceGridAlpha)
     ImVec4 mReferenceGridColor{0.2f, 1.f, 0.2f, 1.f};
     /// grid line thickness in screen pixels

@@ -23,6 +23,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <numeric>
 #include <filesystem>
 #include <optional>
 #include <deque>
@@ -2365,7 +2366,8 @@ Editor::saveEditorSettings()
           {"gridCellWidth", mReferenceGridCellWidth},
           {"gridCellHeight", mReferenceGridCellHeight},
           {"gridLockAspect", mReferenceGridLockAspect},
-          {"gridAspect", mReferenceGridAspect},
+          {"gridAspectX", mReferenceGridAspectX},
+          {"gridAspectY", mReferenceGridAspectY},
           {"gridThickness", mReferenceGridThickness},
           {"gridAlpha", mReferenceGridAlpha},
           {"gridColor", nlohmann::json::array(
@@ -2423,13 +2425,16 @@ Editor::loadEditorSettings()
                 reference.value("gridCellHeight", 360.f), 18.f, 1440.f);
             mReferenceGridLockAspect =
                 reference.value("gridLockAspect", true);
-            mReferenceGridAspect = std::clamp(
-                reference.value("gridAspect", 9.f / 16.f), 0.1f, 10.f);
+            mReferenceGridAspectX = std::clamp(
+                reference.value("gridAspectX", 16.f), 1.f, 4096.f);
+            mReferenceGridAspectY = std::clamp(
+                reference.value("gridAspectY", 9.f), 1.f, 4096.f);
             if (mReferenceGridLockAspect)
             {
                 // keep the stored ratio authoritative over a stale height
-                mReferenceGridCellHeight = mReferenceGridCellWidth
-                    * mReferenceGridAspect;
+                mReferenceGridCellHeight = std::clamp(
+                    mReferenceGridCellWidth * mReferenceGridAspectY
+                        / mReferenceGridAspectX, 18.f, 1440.f);
             }
 
             mReferenceGridThickness = std::clamp(
@@ -3160,8 +3165,15 @@ Editor::drawReferenceImageWindow()
                                    mReferenceGridLockAspect))
             {
                 mReferenceGridLockAspect = true;
-                mReferenceGridAspect = mReferenceGridCellHeight
-                    / mReferenceGridCellWidth;
+                // capture the current cell size's ratio, reduced to the
+                // smallest whole-number pair (e.g. 640x360 -> 16:9)
+                const int ratioW = std::max(1, static_cast<int>(
+                    std::lround(mReferenceGridCellWidth)));
+                const int ratioH = std::max(1, static_cast<int>(
+                    std::lround(mReferenceGridCellHeight)));
+                const int ratioGcd = std::gcd(ratioW, ratioH);
+                mReferenceGridAspectX = static_cast<float>(ratioW / ratioGcd);
+                mReferenceGridAspectY = static_cast<float>(ratioH / ratioGcd);
             }
             ImGui::SameLine();
             if (ImGui::RadioButton("Free size##reference",
@@ -3169,26 +3181,56 @@ Editor::drawReferenceImageWindow()
             {
                 mReferenceGridLockAspect = false;
             }
-            const float prevCellWidth = mReferenceGridCellWidth;
-            ImGui::SliderFloat("Cell width##reference", &mReferenceGridCellWidth,
-                               32.f, 2560.f, "%.0f px");
-            if (mReferenceGridLockAspect
-                && mReferenceGridCellWidth != prevCellWidth)
-            {
-                mReferenceGridCellHeight = mReferenceGridCellWidth
-                    * mReferenceGridAspect;
-            }
-            // in aspect-ratio mode the height derives from the width: the
-            // slider is shown greyed-out as a read-only preview
+            // every value is typed in as a number; the inputs clamp to
+            // the same ranges the sliders used
+            const ImGuiInputTextFlags numberFlags =
+                ImGuiInputTextFlags_CharsDecimal;
+            ImGui::InputFloat("Cell width##reference",
+                &mReferenceGridCellWidth, 1.f, 16.f, "%.0f px", numberFlags);
+            mReferenceGridCellWidth = std::clamp(mReferenceGridCellWidth,
+                                                 32.f, 2560.f);
+            // in aspect-ratio mode the height derives from the width and
+            // ratio: the input is shown greyed-out as a read-only preview
             ImGui::BeginDisabled(mReferenceGridLockAspect);
-            ImGui::SliderFloat("Cell height##reference",
-                               &mReferenceGridCellHeight, 18.f, 1440.f,
-                               "%.0f px");
+            ImGui::InputFloat("Cell height##reference",
+                &mReferenceGridCellHeight, 1.f, 16.f, "%.0f px", numberFlags);
             ImGui::EndDisabled();
+            mReferenceGridCellHeight = std::clamp(mReferenceGridCellHeight,
+                                                  18.f, 1440.f);
+            // in aspect-ratio mode the ratio is editable and drives the
+            // height; in free-size mode it is derived from the current
+            // cell size and greyed out
+            if (not mReferenceGridLockAspect)
+            {
+                const int ratioW = std::max(1, static_cast<int>(
+                    std::lround(mReferenceGridCellWidth)));
+                const int ratioH = std::max(1, static_cast<int>(
+                    std::lround(mReferenceGridCellHeight)));
+                const int ratioGcd = std::gcd(ratioW, ratioH);
+                mReferenceGridAspectX = static_cast<float>(ratioW / ratioGcd);
+                mReferenceGridAspectY = static_cast<float>(ratioH / ratioGcd);
+            }
+            ImGui::BeginDisabled(not mReferenceGridLockAspect);
+            ImGui::InputFloat("Ratio X##reference", &mReferenceGridAspectX,
+                1.f, 16.f, "%.0f", numberFlags);
+            ImGui::InputFloat("Ratio Y##reference", &mReferenceGridAspectY,
+                1.f, 16.f, "%.0f", numberFlags);
+            ImGui::EndDisabled();
+            mReferenceGridAspectX = std::clamp(mReferenceGridAspectX, 1.f,
+                                               4096.f);
+            mReferenceGridAspectY = std::clamp(mReferenceGridAspectY, 1.f,
+                                               4096.f);
+            if (mReferenceGridLockAspect)
+            {
+                // the locked height always follows the width and ratio,
+                // whether the width or the ratio was edited
+                mReferenceGridCellHeight = std::clamp(
+                    mReferenceGridCellWidth * mReferenceGridAspectY
+                        / mReferenceGridAspectX, 18.f, 1440.f);
+            }
             // the effective ratio is informative in both modes
-            const float ratioXY = mReferenceGridCellWidth
-                / mReferenceGridCellHeight;
-            ImGui::TextDisabled("Aspect ratio: %.3f : 1", ratioXY);
+            ImGui::TextDisabled("Aspect ratio: %.3f : 1",
+                mReferenceGridCellWidth / mReferenceGridCellHeight);
             ImGui::ColorEdit3("Grid color##reference", &mReferenceGridColor.x);
             ImGui::SliderFloat("Line thickness##reference",
                                &mReferenceGridThickness, 0.5f, 8.f, "%.1f px");
