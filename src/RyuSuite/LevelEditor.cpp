@@ -2363,6 +2363,9 @@ Editor::saveEditorSettings()
           {"visible", mShowReferenceImage},
           {"gridEnabled", mReferenceGridEnabled},
           {"gridCellWidth", mReferenceGridCellWidth},
+          {"gridCellHeight", mReferenceGridCellHeight},
+          {"gridLockAspect", mReferenceGridLockAspect},
+          {"gridAspect", mReferenceGridAspect},
           {"gridThickness", mReferenceGridThickness},
           {"gridAlpha", mReferenceGridAlpha},
           {"gridColor", nlohmann::json::array(
@@ -2416,6 +2419,19 @@ Editor::loadEditorSettings()
             mReferenceGridEnabled = reference.value("gridEnabled", false);
             mReferenceGridCellWidth = std::clamp(
                 reference.value("gridCellWidth", 640.f), 32.f, 2560.f);
+            mReferenceGridCellHeight = std::clamp(
+                reference.value("gridCellHeight", 360.f), 18.f, 1440.f);
+            mReferenceGridLockAspect =
+                reference.value("gridLockAspect", true);
+            mReferenceGridAspect = std::clamp(
+                reference.value("gridAspect", 9.f / 16.f), 0.1f, 10.f);
+            if (mReferenceGridLockAspect)
+            {
+                // keep the stored ratio authoritative over a stale height
+                mReferenceGridCellHeight = mReferenceGridCellWidth
+                    * mReferenceGridAspect;
+            }
+
             mReferenceGridThickness = std::clamp(
                 reference.value("gridThickness", 1.f), 0.5f, 8.f);
             mReferenceGridAlpha = std::clamp(
@@ -3137,8 +3153,42 @@ Editor::drawReferenceImageWindow()
         ImGui::Checkbox("Grid##reference", &mReferenceGridEnabled);
         if (mReferenceGridEnabled)
         {
+            // grid-size mode: aspect-ratio (only the width is editable,
+            // the height follows) or free size (width and height editable
+            // independently); the ratio is read-only in both modes
+            if (ImGui::RadioButton("Aspect ratio##reference",
+                                   mReferenceGridLockAspect))
+            {
+                mReferenceGridLockAspect = true;
+                mReferenceGridAspect = mReferenceGridCellHeight
+                    / mReferenceGridCellWidth;
+            }
+            ImGui::SameLine();
+            if (ImGui::RadioButton("Free size##reference",
+                                   not mReferenceGridLockAspect))
+            {
+                mReferenceGridLockAspect = false;
+            }
+            const float prevCellWidth = mReferenceGridCellWidth;
             ImGui::SliderFloat("Cell width##reference", &mReferenceGridCellWidth,
                                32.f, 2560.f, "%.0f px");
+            if (mReferenceGridLockAspect
+                && mReferenceGridCellWidth != prevCellWidth)
+            {
+                mReferenceGridCellHeight = mReferenceGridCellWidth
+                    * mReferenceGridAspect;
+            }
+            // in aspect-ratio mode the height derives from the width: the
+            // slider is shown greyed-out as a read-only preview
+            ImGui::BeginDisabled(mReferenceGridLockAspect);
+            ImGui::SliderFloat("Cell height##reference",
+                               &mReferenceGridCellHeight, 18.f, 1440.f,
+                               "%.0f px");
+            ImGui::EndDisabled();
+            // the effective ratio is informative in both modes
+            const float ratioXY = mReferenceGridCellWidth
+                / mReferenceGridCellHeight;
+            ImGui::TextDisabled("Aspect ratio: %.3f : 1", ratioXY);
             ImGui::ColorEdit3("Grid color##reference", &mReferenceGridColor.x);
             ImGui::SliderFloat("Line thickness##reference",
                                &mReferenceGridThickness, 0.5f, 8.f, "%.1f px");
@@ -3166,10 +3216,9 @@ Editor::drawReferenceImageWindow()
             {
                 const ImVec2 rectMin = ImGui::GetItemRectMin();
                 const ImVec2 rectMax = ImGui::GetItemRectMax();
-                // cell size on screen: the width scales with the zoom, the
-                // height keeps the 640x360 (16:9) aspect ratio
+                // cell size on screen: both dimensions scale with the zoom
                 const float cellW = mReferenceGridCellWidth * mReferenceZoom;
-                const float cellH = cellW * (360.f / 640.f);
+                const float cellH = mReferenceGridCellHeight * mReferenceZoom;
                 if (cellW >= 1.f && cellH >= 1.f)
                 {
                     const auto col = IM_COL32(
