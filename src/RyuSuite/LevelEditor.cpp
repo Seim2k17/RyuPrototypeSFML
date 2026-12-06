@@ -607,6 +607,54 @@ Editor::applyPositionShiftTo(int index, const sf::Vector2f& deltaPx)
     }
 }
 
+void
+Editor::applyGroupTransform()
+{
+    if (not mWorld or mMultiSelectedIndices.empty()) { return; }
+    const bool hasOffset = mGroupOffsetX != 0.f or mGroupOffsetY != 0.f;
+    const bool hasScale = mGroupScaleX != 1.f or mGroupScaleY != 1.f;
+    if (not hasOffset and not hasScale) { return; }
+    auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    int transformed = 0;
+    for (const int index : mMultiSelectedIndices)
+    {
+        if (index < 0 or index >= static_cast<int>(objects.size()))
+        {
+            continue;
+        }
+        auto& object = objects.at(index);
+        const UndoEntry undoEntry{ mSelectedLevel, index,
+                                   UndoEntry::Kind::Edit, object, object };
+        if (hasOffset)
+        {
+            object.mPosition.x += Converter::pixelsToMeters(mGroupOffsetX);
+            object.mPosition.y += Converter::pixelsToMeters(mGroupOffsetY);
+        }
+        if (hasScale)
+        {
+            object.mSize.x *= mGroupScaleX;
+            object.mSize.y *= mGroupScaleY;
+        }
+        mWorld->updateSceneObject(object.mPhysicsBodyId);
+        UndoEntry entry = undoEntry;
+        entry.after = object;
+        if (objectStatesDiffer(entry.before, entry.after))
+        {
+            pushUndoEntry(entry);
+        }
+        ++transformed;
+    }
+    // the fields are RELATIVE: they reset after every application so
+    // the next Enter starts from the group's new state
+    mGroupOffsetX = 0.f;
+    mGroupOffsetY = 0.f;
+    mGroupScaleX = 1.f;
+    mGroupScaleY = 1.f;
+    syncMultiSelectionHighlight();
+    fmt::print("LevelEditor: group transform applied to {} object(s).\n",
+               transformed);
+}
+
 std::vector<std::vector<b2Vec2>>
 Editor::collisionPartsFor(const std::string& textureId, int tileCol, int tileRow,
                            const sf::Vector2f& objectSizePx,
@@ -2645,37 +2693,47 @@ Editor::plateGridCellSize() const
 {
     if (mWorld == nullptr) { return {}; }
     auto& registry = mWorld->getTextureRegistry();
-    int tw = 0;
-    int th = 0;
-    int k = 0;
+    // current parameters decide the shear (a foreign brush kit's
+    // angle is not stored anywhere else)
+    using PTG = RyuSuite::PerspectiveTileGenerator;
+    const PTG::Geometry geom = PTG::computeGeometry(mPerspectiveParams);
+    int th = std::max(geom.height, 1);
+    int k = std::max(geom.topRows, 1);
+    const int s = std::abs(geom.shear);
     // a perspective KIT picked as the brush wins (same resolution as
-    // plate painting itself): its own layout decides the plate size
-    const auto kitOf = [&](const std::string& id) -> bool
+    // plate painting itself): its own layout dictates the cell height
+    // and band rows
+    if (not mEditTextureId.empty())
     {
-        const auto* info = registry.tileset(id);
-        const auto* texture = registry.texture(id);
-        if (info == nullptr or texture == nullptr) { return false; }
-        if (info->tileWidth <= 0 or info->tileHeight <= 0) { return false; }
-        const int cols = static_cast<int>(texture->getSize().x)
-            / info->tileWidth;
-        // perspective kit layout: 6k+3 columns
-        if (cols < 9 or (cols - 3) % 6 != 0) { return false; }
-        tw = info->tileWidth;
-        th = info->tileHeight;
-        k = (cols - 3) / 6;
-        return true;
-    };
-    if (mEditTextureId.empty() or not kitOf(mEditTextureId))
-    {
-        // no kit brush: the current parameters' kit shape
-        using PTG = RyuSuite::PerspectiveTileGenerator;
-        const PTG::Geometry geom = PTG::computeGeometry(mPerspectiveParams);
-        tw = std::max(mPerspectiveParams.tileWidthPx, 1);
-        th = std::max(mPerspectiveParams.tileHeightPx, 1);
-        k = std::max(geom.topRows, 1);
+        const auto* info = registry.tileset(mEditTextureId);
+        const auto* texture = registry.texture(mEditTextureId);
+        if (info != nullptr and texture != nullptr
+            and info->tileWidth > 0 and info->tileHeight > 0)
+        {
+            const int cols = static_cast<int>(texture->getSize().x)
+                / info->tileWidth;
+            // perspective kit layout: 6k+3 columns
+            if (cols >= 9 and (cols - 3) % 6 == 0)
+            {
+                th = info->tileHeight;
+                k = std::max((cols - 3) / 6, 1);
+            }
+        }
     }
-    // one plate: 2 cells wide (start piece + body) x k+1 cells tall
-    return { 2 * tw, (k + 1) * th };
+    // rectangular-triangle analogy: the plate's sheared top edge is
+    // the hypotenuse of a right triangle with the legs
+    //   horizontal: the total shear run  = k * |shear|
+    //   vertical:   the plate DEPTH      = k * cellHeight
+    // the grid cell is that triangle's bounding rectangle DOUBLED,
+    // so the whole perspective plate fits into one rectangle cell
+    if (s <= 0)
+    {
+        // flat facade (90 deg): no shear, the doubled-depth rectangle
+        // over the plate's plain 2-cell width
+        const int tw = std::max(geom.width, 1);
+        return { 2 * tw, 2 * k * th };
+    }
+    return { 2 * k * s, 2 * k * th };
 }
 
 sf::Vector2f
@@ -5023,6 +5081,36 @@ Editor::drawObjectDetails(SceneObjectPhysicsParameters *object)
         // multi-selection at once (same delta for every object)
         ImGui::TextDisabled("Pos fields move all %d selected objects",
             static_cast<int>(mMultiSelectedIndices.size()));
+        // group transform: RELATIVE fields for the whole selection -
+        // the offsets shift every selected object, the factors scale
+        // its size; Enter (or Apply edits) applies them at once and
+        // the fields reset afterwards (so the next entry starts from
+        // the group's new state)
+        bool applyGroup = false;
+        ImGui::Spacing();
+        ImGui::TextDisabled("Group transform (%d objects):",
+            static_cast<int>(mMultiSelectedIndices.size()));
+        if (ImGui::DragFloat("Offset X##group", &mGroupOffsetX, 0.5f,
+                             -4000.f, 4000.f, "%.1f px", enterFlags))
+        {
+            applyGroup = true;
+        }
+        if (ImGui::DragFloat("Offset Y##group", &mGroupOffsetY, 0.5f,
+                             -4000.f, 4000.f, "%.1f px", enterFlags))
+        {
+            applyGroup = true;
+        }
+        if (ImGui::DragFloat("Scale X##group", &mGroupScaleX, 0.02f,
+                             0.1f, 20.f, "%.2fx", enterFlags))
+        {
+            applyGroup = true;
+        }
+        if (ImGui::DragFloat("Scale Y##group", &mGroupScaleY, 0.02f,
+                             0.1f, 20.f, "%.2fx", enterFlags))
+        {
+            applyGroup = true;
+        }
+        if (applyGroup) { applyGroupTransform(); }
     }
     if (ImGui::DragFloat("Angle", &mEditAngle, 1.f, -360.f, 360.f,
                          "%.3f", enterFlags))
@@ -5063,6 +5151,8 @@ Editor::drawObjectDetails(SceneObjectPhysicsParameters *object)
     if (ImGui::Button("Apply edits") && object != nullptr)
     {
         applyEdits();
+        // the relative group fields ride along with the Apply button
+        if (not mMultiSelectedIndices.empty()) { applyGroupTransform(); }
     }
     ImGui::SameLine();
     if (ImGui::Button("Add object")) { addObject(); }

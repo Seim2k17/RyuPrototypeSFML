@@ -348,6 +348,10 @@ class Editor
     /// shifts one object of the multi-selection by the position fields'
     /// delta (undoable, one entry per object - like applyTextureEditTo)
     void applyPositionShiftTo(int index, const sf::Vector2f& deltaPx);
+    /// applies the group-transform fields to every object of the
+    /// multi-selection (position offset + size multiplicators), one
+    /// undoable entry per object, then resets the fields
+    void applyGroupTransform();
     /// pushes the multi-selection's body ids into the renderer highlight
     void syncMultiSelectionHighlight();
     /// per-tile collision of a (semantic-resolved) tile -> hull parts
@@ -477,9 +481,9 @@ class Editor
     /// syncs the grid overlay cell size to the current brush tile + shows it
     void syncTileGridToBrush();
     /// whole-plate cell size for the grid preview while plate paint is
-    /// active: a plate is 2 cells wide and k+1 cells tall (k = the kit's
-    /// band rows); falls back to the current parameters when the brush
-    /// is no kit; returns {0,0} when nothing can be derived
+    /// active: the doubled bounding rectangle of the sheared top edge's
+    /// right triangle (legs: total shear run k*|shear| and plate depth
+    /// k*cellHeight), so a whole perspective plate fits into one cell
     sf::Vector2i plateGridCellSize() const;
     /// the cell size the grid OVERLAY shows: the plate size while plate
     /// paint is active, the configured grid cell size otherwise (the
@@ -537,6 +541,13 @@ class Editor
     /// shift-click rows of the object list (Indices ascending); empty = none,
     /// a plain click clears it again
     std::vector<int> mMultiSelectedIndices;
+    /// group-transform edit fields (relative, shown with an active
+    /// multi-selection): offset shifts every selected object, the
+    /// factors scale its size; they reset after every application
+    float mGroupOffsetX{ 0.f };
+    float mGroupOffsetY{ 0.f };
+    float mGroupScaleX{ 1.f };
+    float mGroupScaleY{ 1.f };
     /// anchor row of shift-click range selections (the last plain
     /// click); shift-click selects anchor..clicked row
     int mMultiSelectAnchorIndex{ -1 };
