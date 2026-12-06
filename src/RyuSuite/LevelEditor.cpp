@@ -3195,6 +3195,13 @@ Editor::drawReferenceImageWindow()
             ImGui::SliderFloat("Grid alpha##reference", &mReferenceGridAlpha,
                                0.f, 1.f);
         }
+        // ruler tool: click-drag on the image to measure a distance in
+        // image pixels including its angle from the ground (horizontal)
+        ImGui::Checkbox("Ruler##reference", &mReferenceRulerEnabled);
+        if (mReferenceRulerEnabled)
+        {
+            ImGui::TextDisabled("click-drag on the image to measure");
+        }
 
         // the image itself: child region = the window's free area, so
         // resizing the window resizes the view; scrollbars pan the
@@ -3240,9 +3247,88 @@ Editor::drawReferenceImageWindow()
                 }
             }
 
-            // pan mode: left-click the image, keep the button pressed and
-            // drag; the child region scrolls with the mouse movement
-            if (ImGui::IsItemHovered() || mReferencePanning)
+            // ruler tool: the line is measured in image pixels, so it
+            // stays correct at every zoom level; while the ruler is
+            // active the click-drag no longer pans the image
+            if (mReferenceRulerEnabled)
+            {
+                const ImVec2 rectMin = ImGui::GetItemRectMin();
+                const ImVec2 mouse = ImGui::GetMousePos();
+                // image-pixel position under the cursor, clamped to the
+                // image so releasing the mouse outside still measures
+                ImVec2 rel{
+                    (mouse.x - rectMin.x) / mReferenceZoom,
+                    (mouse.y - rectMin.y) / mReferenceZoom};
+                rel.x = std::clamp(rel.x, 0.f,
+                    static_cast<float>(sizePx.x));
+                rel.y = std::clamp(rel.y, 0.f,
+                    static_cast<float>(sizePx.y));
+                if (ImGui::IsItemHovered())
+                {
+                    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                    {
+                        mReferenceRulerDragging = true;
+                        mReferenceRulerValid = true;
+                        mReferenceRulerStart = rel;
+                        mReferenceRulerEnd = rel;
+                    }
+                }
+                if (mReferenceRulerDragging)
+                {
+                    mReferenceRulerEnd = rel;
+                    if (not ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                    {
+                        mReferenceRulerDragging = false;
+                    }
+                }
+                if (mReferenceRulerValid)
+                {
+                    const ImVec2 pStart(rectMin.x
+                        + mReferenceRulerStart.x * mReferenceZoom,
+                        rectMin.y + mReferenceRulerStart.y * mReferenceZoom);
+                    const ImVec2 pEnd(rectMin.x
+                        + mReferenceRulerEnd.x * mReferenceZoom,
+                        rectMin.y + mReferenceRulerEnd.y * mReferenceZoom);
+                    const auto rulerCol = IM_COL32(
+                        static_cast<int>(mReferenceGridColor.x * 255.f),
+                        static_cast<int>(mReferenceGridColor.y * 255.f),
+                        static_cast<int>(mReferenceGridColor.z * 255.f),
+                        static_cast<int>(mReferenceGridAlpha * 255.f));
+                    ImDrawList* drawList = ImGui::GetWindowDrawList();
+                    // faint horizontal ground guide through the start
+                    // point visualizes where the angle is measured from
+                    const auto guideCol = IM_COL32(
+                        static_cast<int>(mReferenceGridColor.x * 255.f),
+                        static_cast<int>(mReferenceGridColor.y * 255.f),
+                        static_cast<int>(mReferenceGridColor.z * 255.f),
+                        static_cast<int>(mReferenceGridAlpha * 255.f * 0.4f));
+                    drawList->AddLine(ImVec2(pStart.x, pStart.y),
+                        ImVec2(pEnd.x, pStart.y), guideCol, 1.f);
+                    drawList->AddLine(pStart, pEnd, rulerCol,
+                        mReferenceGridThickness + 1.f);
+                    drawList->AddCircleFilled(pStart, 3.f, rulerCol);
+                    drawList->AddCircleFilled(pEnd, 3.f, rulerCol);
+                    // length and angle in image pixels: the angle is
+                    // measured from the ground (horizontal), positive
+                    // upwards because the image y-axis points down
+                    const float dx = mReferenceRulerEnd.x
+                        - mReferenceRulerStart.x;
+                    const float dy = mReferenceRulerEnd.y
+                        - mReferenceRulerStart.y;
+                    const float lengthPx = std::sqrt(dx * dx + dy * dy);
+                    const float angleDeg
+                        = std::atan2(-dy, dx) * 180.f / 3.14159265359f;
+                    char label[64];
+                    std::snprintf(label, sizeof(label),
+                        "%.1f px | %.1f deg", lengthPx, angleDeg);
+                    drawList->AddText(ImVec2(pEnd.x + 8.f, pEnd.y - 8.f),
+                        IM_COL32(255, 255, 255,
+                            static_cast<int>(mReferenceGridAlpha * 255.f)),
+                        label);
+                }
+            }
+            if ((ImGui::IsItemHovered() || mReferencePanning)
+                && not mReferenceRulerEnabled)
             {
                 ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                 if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))

@@ -225,6 +225,18 @@ class Editor
     float mReferenceGridThickness{1.f};
     /// grid line opacity (separate from the image opacity)
     float mReferenceGridAlpha{0.75f};
+    /// ruler tool: while enabled, a click-drag on the image draws a
+    /// measurement line with its pixel length and the pixel angle from
+    /// the ground (horizontal); the measurement stays visible until the
+    /// next click starts a new one
+    bool mReferenceRulerEnabled{false};
+    /// true while the ruler line is being dragged out
+    bool mReferenceRulerDragging{false};
+    /// true once a measurement exists (kept until the next drag starts)
+    bool mReferenceRulerValid{false};
+    /// ruler endpoints in reference-image pixels
+    ImVec2 mReferenceRulerStart{0.f, 0.f};
+    ImVec2 mReferenceRulerEnd{0.f, 0.f};
 
     /// loads the reference image from a file path (logs on failure)
     void loadReferenceImage(const std::string& path);
