@@ -670,10 +670,14 @@ Game::applyEditorWindowMode(bool editorOpen)
 	mEditorLayoutActive = editorOpen;
 	if (mEditorLayoutActive)
 	{
-		// editor mode: a borderless, desktop-sized window (no title bar
-		// overflow, no taskbar gap) gives the widgets room next to the
-		// scene; remember the playing window's size AND position so
-		// closing the editors returns to exactly the setup the player
+		// editor mode: a real FULLSCREEN window (the current desktop
+		// mode, so no resolution switch) gives the widgets room next to
+		// the scene; a mere borderless Style::None window in the normal
+		// windowed state is treated as a regular window by some
+		// environments (DPI scaling, taskbar overlap, rounded window
+		// frames) and then no longer covers the screen. The playing
+		// window's size AND position are remembered
+		// so closing the editors returns to exactly the setup the player
 		// had (a manually resized play window survives the editor session)
 		mPlayWindowSize = mWindow.getSize();
 		mPlayWindowPos = mWindow.getPosition();
@@ -682,8 +686,8 @@ Game::applyEditorWindowMode(bool editorOpen)
 		// recreation emits no Resized event, the view is applied below
 		mWindow.create(
 			sf::VideoMode(sf::VideoMode::getDesktopMode().size),
-			PROJECT_NAME.data(), sf::Style::None);
-		mWindow.setPosition({0, 0});
+			PROJECT_NAME.data(), sf::Style::None,
+			sf::State::Fullscreen);
 	}
 	else
 	{
