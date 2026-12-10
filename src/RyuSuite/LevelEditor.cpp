@@ -2477,7 +2477,8 @@ Editor::saveEditorSettings()
             { mPerspectiveParams.sideColor.r,
               mPerspectiveParams.sideColor.g,
               mPerspectiveParams.sideColor.b })},
-        {"thinWalkCollision", mPerspectiveParams.thinWalkCollision}};
+        {"thinWalkCollision", mPerspectiveParams.thinWalkCollision},
+        {"wallTiles", mPerspectiveParams.wallTiles}};
     oSet << settings.dump(2) << "\n";
     fmt::print("LevelEditor: saved editor-settings to {}\n",
                mSettingsPath);
@@ -2562,6 +2563,8 @@ Editor::loadEditorSettings()
                 perspective.value("angle", 26.57f), 5.f, 175.f);
             mPerspectiveParams.thinWalkCollision
                 = perspective.value("thinWalkCollision", true);
+            mPerspectiveParams.wallTiles
+                = perspective.value("wallTiles", true);
             mPerspectiveAutoGenerate
                 = perspective.value("autoGenerate", false);
             const auto loadColor = [](const nlohmann::json& json,
@@ -2827,10 +2830,11 @@ Editor::beginTileStroke(bool erase, const sf::Vector2f& posPx)
     mTileStrokeRemoved.clear();
     if (mPlatePaintActive and not erase)
     {
-        // plate paint: the drag spans whole columns and paints both
-        // band rows with the correct kit tiles; no per-cell painting
+        // perspective paint: the drag spans whole columns and paints
+        // the whole structure (plate, wall or pillar) with the correct
+        // kit tiles; no per-cell painting
         mPlateStrokeAnchorCell = tileCellAt(posPx);
-        paintPlateForStroke(mPlateStrokeAnchorCell);
+        paintPerspectiveStroke(mPlateStrokeAnchorCell);
         return;
     }
     updateTileStroke(posPx);
@@ -2842,7 +2846,7 @@ Editor::updateTileStroke(const sf::Vector2f& posPx)
     if (not mTileStrokeActive) { return; }
     if (mPlatePaintActive and not mTileStrokeErase)
     {
-        paintPlateForStroke(tileCellAt(posPx));
+        paintPerspectiveStroke(tileCellAt(posPx));
         return;
     }
     const auto paint = [this](const sf::Vector2f& pos)
@@ -2955,7 +2959,7 @@ Editor::placeTileAt(const sf::Vector2f& cellCenterPx)
         and mPaintStrokeGroupId.empty())
     {
         mPaintStrokeGroupId = createObjectGroup(
-            mPlatePaintActive ? "plate" : "tiles");
+            mPlatePaintActive ? perspectiveGroupName() : "tiles");
     }
     object.mGroupId = mPaintStrokeGroupId;
     auto& added = mWorld->addSceneObject(level, std::move(object));
@@ -2990,16 +2994,32 @@ Editor::ensureBakedPerspectiveTileset()
     return bakedId;
 }
 
+const char*
+Editor::perspectiveGroupName() const
+{
+    switch (mPerspectivePaint)
+    {
+    case PerspectivePaint::Wall:
+        return "wall";
+    case PerspectivePaint::Pillar:
+        return "pillar";
+    case PerspectivePaint::Plate:
+    default:
+        return "plate";
+    }
+}
+
 void
-Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
+Editor::paintPerspectiveStroke(const sf::Vector2i& currentCell)
 {
     if (mWorld == nullptr) { return; }
     auto& registry = mWorld->getTextureRegistry();
 
     // a perspective KIT TILESET picked as the brush wins (e.g. a
     // baked copy whose collision was customized in the tile
-    // collision editor): its own kit layout is used, so plates can
-    // be painted from any kit, not just the current parameters'
+    // collision editor): its own kit layout is used, so plates, walls
+    // and pillars can be painted from any kit, not just the current
+    // parameters'
     const auto kitRowsOf = [&](const std::string& id) -> int
     {
         const auto* info = registry.tileset(id);
@@ -3026,13 +3046,43 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
     {
         tilesetId = ensureBakedPerspectiveTileset();
         if (tilesetId.empty()) { return; }
+        k = kitRowsOf(tilesetId);
     }
-    fmt::print("LevelEditor: plate painted from kit '{}' ({} band rows, "
-               "brush '{}').\n",
-               tilesetId, k, mEditTextureId);
+
+    // geometry of the BRUSH KIT, not of the working parameters: every
+    // index formula (mirrored columns, front columns, wall row) is
+    // derived from the kit's own band rows and cell size, so a plate,
+    // wall or pillar painted from a stored kit keeps that kit's angle
+    // and depth
+    using PTG = RyuSuite::PerspectiveTileGenerator;
+    PTG::Params kit = mPerspectiveParams;
+    int kitRasterRows = 1;
+    if (const auto* info = registry.tileset(tilesetId); info != nullptr)
+    {
+        kit.tileWidthPx = info->tileWidth;
+        kit.tileHeightPx = info->tileHeight;
+        kitRasterRows = info->rows;
+    }
+    if (k < 1) { k = 1; }
+    kit.depthPx = k * std::max(kit.tileHeightPx, 1);
+    kit.wallTiles = kitRasterRows > 1;
+    const PTG::Geometry geom = PTG::computeGeometry(kit);
+    const bool hasWallRow = geom.rows > 1;
+    if (mPerspectivePaint != PerspectivePaint::Plate and not hasWallRow)
+    {
+        fmt::print("LevelEditor: kit '{}' has no wall/pillar row - enable "
+                   "'Wall + pillar tiles' and regenerate it.\n",
+                   tilesetId);
+        return;
+    }
+    fmt::print("LevelEditor: {} painted from kit '{}' ({} band rows, {} "
+               "kit rows, brush '{}').\n",
+               perspectiveGroupName(), tilesetId, k, geom.rows,
+               mEditTextureId);
 
     // drop the tiles this stroke placed so far (descending keeps the
-    // earlier recorded indices valid); the plate follows the drag live
+    // earlier recorded indices valid); the structure follows the drag
+    // live
     const ELevel level = mWorld->getActiveLevel();
     auto& indices = mTileStrokeIndices;
     for (auto it = indices.rbegin(); it != indices.rend(); ++it)
@@ -3042,48 +3092,76 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
     indices.clear();
     mTileStrokePlacedParams.clear();
 
-    // `Plates` plates per click: one plate is TWO cells (the small
-    // start piece + the plate body) and k+1 cells tall (the k top-
-    // band rows + the front row below). The CLICKED cell is the
-    // second cell of the first plate - so the train starts one cell
-    // left of the click, and for uneven plate counts the clicked
-    // cell sits at the middle plate. Vertically the clicked cell is
-    // the plate's center. A drag extends the train to the cursor.
-    const auto& P = mPerspectiveParams;
-    using PTG = RyuSuite::PerspectiveTileGenerator;
-    const RyuSuite::PerspectiveTileGenerator::Geometry geom
-        = PTG::computeGeometry(P);
-    if (k < 1) { k = geom.topRows; }
-    // vertical centering: the plate spans k+1 rows; the anchor row
-    // sits at the center of that span (rounded up for even k)
-    const int plateHeight = k + 1;
-    const int topRow = std::max(
-        0, std::min(mPlateStrokeAnchorCell.y, currentCell.y)
-               - (plateHeight - 1) / 2);
     // direction: the radio button, and (only for the CURRENT
     // parameters' baked kit) an angle > 90 deg ALSO shears right;
     // the flipped tile content then inverts which kit columns
     // render which direction. A foreign brush kit has fixed tiles,
     // so there the radio button alone decides.
-    const bool flip = tilesetId == PTG::bakedTilesetId(P)
+    const bool flip = tilesetId == PTG::bakedTilesetId(mPerspectiveParams)
         and geom.shear < 0;
     const bool visRight = mPlatePaintRightLean or flip;
     const bool baseCols = (visRight == flip);
-    // horizontal: a plate is TWO cells - the small start piece in its
-    // first cell and the plate's body in the second. A plain click
-    // paints `Plates` plates as one continuous train: the clicked
-    // cell is the SECOND cell of the first plate (its start piece
-    // sits one cell left of it), so N plates span N+1 cell columns:
-    // start piece cell, then one body cell per plate. For an uneven
-    // N the clicked cell therefore sits at the middle plate. A drag
-    // extends the train out to the cursor.
-    const int plateCount = std::max(mPlatePaintPlateCount, 1);
-    int colFrom = mPlateStrokeAnchorCell.x - 1;
-    int colTo = mPlateStrokeAnchorCell.x - 1 + plateCount;
-    colFrom = std::min(colFrom, currentCell.x);
-    colTo = std::max(colTo, currentCell.x);
+
+    // columns and the top band's first row, per paint mode
+    int colFrom = mPlateStrokeAnchorCell.x;
+    int colTo = mPlateStrokeAnchorCell.x;
+    int topRow = std::max(mPlateStrokeAnchorCell.y, 0);
+    if (mPerspectivePaint == PerspectivePaint::Plate)
+    {
+        // `Plates` plates per click: one plate is TWO cells (the small
+        // start piece + the plate body) and k+1 cells tall (the k top-
+        // band rows + the front row below). The CLICKED cell is the
+        // second cell of the first plate - so the train starts one
+        // cell left of the click, and for uneven plate counts the
+        // clicked cell sits at the middle plate. Vertically the
+        // clicked cell is the plate's center. A drag extends the
+        // train to the cursor.
+        const int plateHeight = k + 1;
+        topRow = std::max(
+            0, std::min(mPlateStrokeAnchorCell.y, currentCell.y)
+                   - (plateHeight - 1) / 2);
+        // horizontal: a plate is TWO cells - the small start piece in
+        // its first cell and the plate's body in the second. A plain
+        // click paints `Plates` plates as one continuous train: the
+        // clicked cell is the SECOND cell of the first plate (its
+        // start piece sits one cell left of it), so N plates span N+1
+        // cell columns: start piece cell, then one body cell per
+        // plate. For an uneven N the clicked cell therefore sits at
+        // the middle plate. A drag extends the train out to the
+        // cursor.
+        const int plateCount = std::max(mPlatePaintPlateCount, 1);
+        colFrom = mPlateStrokeAnchorCell.x - 1;
+        colTo = mPlateStrokeAnchorCell.x - 1 + plateCount;
+        colFrom = std::min(colFrom, currentCell.x);
+        colTo = std::max(colTo, currentCell.x);
+    }
+    else if (mPerspectivePaint == PerspectivePaint::Wall)
+    {
+        // a wall spans the dragged columns (at least the clicked one);
+        // the clicked cell is the wall's TOP-LEFT cell: the top band
+        // hangs below it and the loopable front rows below the band
+        colFrom = std::min(mPlateStrokeAnchorCell.x, currentCell.x);
+        colTo = std::max(mPlateStrokeAnchorCell.x, currentCell.x);
+    }
+    else
+    {
+        // a pillar is the narrowest closed quader of the same kit: its
+        // width comes from the slider (2 cells = side strip + front
+        // face), so it stays a perspective box
+        colTo = mPlateStrokeAnchorCell.x
+            + std::clamp(mPillarWidthCells, 2, 16) - 1;
+    }
     colFrom = std::max(colFrom, 0);
     colTo = std::max(colTo, colFrom);
+    // a plate is one front row (its thickness); walls and pillars
+    // repeat the seamless front rectangle below the top band
+    const int frontRows = mPerspectivePaint == PerspectivePaint::Plate
+        ? 1
+        : std::clamp(mWallPaintRows, 1, 32);
+    const int frontTileRow = mPerspectivePaint == PerspectivePaint::Plate
+        ? 0
+        : 1;
+
     const auto topVariant = [&](int col, int row) -> int
     {
         // band row counted from the band bottom
@@ -3092,42 +3170,57 @@ Editor::paintPlateForStroke(const sf::Vector2i& currentCell)
         const int endCol = visRight ? colFrom : colTo;
         if (col == startCol)
         {
-            return baseCols ? PTG::topStartIndex(P, r)
-                             : PTG::topStartMIndex(P, r);
+            return baseCols ? PTG::topStartIndex(kit, r)
+                             : PTG::topStartMIndex(kit, r);
         }
         if (col == endCol)
         {
-            return baseCols ? PTG::topEndIndex(P, r)
-                            : PTG::topEndMIndex(P, r);
+            return baseCols ? PTG::topEndIndex(kit, r)
+                            : PTG::topEndMIndex(kit, r);
         }
-        return baseCols ? PTG::topFullIndex(P, r)
-                        : PTG::topFullMIndex(P, r);
+        return baseCols ? PTG::topFullIndex(kit, r)
+                        : PTG::topFullMIndex(kit, r);
     };
     const auto frontVariant = [&](int col) -> int
     {
         const int startCol = visRight ? colTo : colFrom;
-        if (col == startCol)
+        const bool nearEnd = col == startCol;
+        if (mPerspectivePaint == PerspectivePaint::Plate)
         {
-            return baseCols ? PTG::frontStartIndex(P)
-                            : PTG::frontStartMIndex(P);
+            if (nearEnd)
+            {
+                return baseCols ? PTG::frontStartIndex(kit)
+                                : PTG::frontStartMIndex(kit);
+            }
+            return PTG::frontFullIndex(kit);
         }
-        return PTG::frontFullIndex(P);
+        // wall/pillar face: the near-end column carries the box side
+        // strip (it continues the top band's dark side), every other
+        // column the plain loopable front rectangle
+        if (not nearEnd) { return PTG::wallFrontFullIndex(kit); }
+        return baseCols ? PTG::wallFrontStartIndex(kit)
+                        : PTG::wallFrontStartMIndex(kit);
     };
 
-    // place the band rows; placeTileAt reads the brush buffer, so
-    // route each cell through its own kit tile via col/row
+    // place the band rows and the front rows; placeTileAt reads the
+    // brush buffer, so route each cell through its own kit tile
     const int savedCol = mEditTileCol;
     const int savedRow = mEditTileRow;
     const std::string savedTexture = mEditTextureId;
     mEditTextureId = tilesetId;
     for (int col = colFrom; col <= colTo; ++col)
     {
-        for (int row = topRow; row <= topRow + k; ++row)
+        for (int row = topRow; row < topRow + k; ++row)
         {
-            mEditTileCol = row < topRow + k
-                ? topVariant(col, row) : frontVariant(col);
+            mEditTileCol = topVariant(col, row);
             mEditTileRow = 0;
             placeTileAt(tileCellCenterPx({ col, row }));
+        }
+        mEditTileCol = frontVariant(col);
+        mEditTileRow = frontTileRow;
+        for (int r = 0; r < frontRows; ++r)
+        {
+            placeTileAt(tileCellCenterPx({ col, topRow + k + r }));
         }
     }
     mEditTextureId = savedTexture;
@@ -3814,210 +3907,239 @@ Editor::generatePerspectiveTileset()
 
 void
 Editor::drawPerspectiveKitPreviews(const std::string& tilesetId,
-                                  int markKitCol)
+                                  int markKitCol, int markKitRow)
 {
     // live previews of a perspective kit tileset, scaled up (blockout
-    // tiles are small): the RAW KIT first - hovering it marks the
-    // kit tile under the mouse in the editor's orange marker colour
-    // and names it; a click picks that tile as the brush. Below it an
-    // ASSEMBLED PLATE TRAIN preview shows how plate paint composes
-    // the kit tiles - hovering a cell marks it and names the kit tile
-    // it is built from (a mapping aid for replacing blockout with
-    // real art later). Works for ANY kit (working kit, baked copy,
-    // saved snapshot) - a non-kit tileset renders nothing.
-    if (mWorld != nullptr and not tilesetId.empty())
+    // tiles are small): the RAW KIT first - hovering it marks the kit
+    // tile under the mouse in the editor's orange marker colour and
+    // names it; a click picks that tile as the brush. Below it
+    // ASSEMBLED previews show how the paint modes compose the kit
+    // tiles: the plate train, a wall and a pillar - hovering a cell
+    // marks it and names the kit tile it is built from (a mapping aid
+    // for replacing blockout with real art later). Works for ANY kit
+    // (working kit, baked copy, saved snapshot) - a non-kit tileset
+    // renders nothing.
+    if (mWorld == nullptr or tilesetId.empty()) { return; }
+    const sf::Texture* texture
+        = mWorld->getTextureRegistry().texture(tilesetId);
+    if (texture == nullptr) { return; }
+    const sf::Vector2u size = texture->getSize();
+    if (size.x == 0 or size.y == 0) { return; }
+
+    using PTG = RyuSuite::PerspectiveTileGenerator;
+    // params matching THIS kit so the variant indices line up even for
+    // a baked/snapshot copy with another depth
+    PTG::Params P = mPerspectiveParams;
+    P.tilesetId = tilesetId;
+    if (const auto* info = mWorld->getTextureRegistry().tileset(tilesetId);
+        info != nullptr and info->tileWidth > 0 and info->tileHeight > 0)
     {
-        const sf::Texture* texture
-            = mWorld->getTextureRegistry().texture(tilesetId);
-        if (texture != nullptr)
+        P.tileWidthPx = info->tileWidth;
+        P.tileHeightPx = info->tileHeight;
+    }
+    const int tw = std::max(P.tileWidthPx, 1);
+    const int th = std::max(P.tileHeightPx, 1);
+    const int cols = static_cast<int>(size.x) / tw;
+    // perspective kit layout: 6k+3 columns - anything else is not a
+    // kit: render no previews
+    if (cols < 9 or (cols - 3) % 6 != 0) { return; }
+    const int k = (cols - 3) / 6;
+    // kit rows: 1 = plates only, 2 = plate row + wall/pillar row
+    const int kitRows = std::max(1, static_cast<int>(size.y) / th);
+    P.depthPx = k * th;
+    P.wallTiles = kitRows > 1;
+    const PTG::Geometry geom = PTG::computeGeometry(P);
+    const bool wallRow = PTG::wallRowIndex(P) >= 0;
+    const int wallRowIdx = std::max(PTG::wallRowIndex(P), 0);
+    // descriptive name of one kit tile (kit row 0 = plates, row 1 =
+    // wall/pillar fronts; see the layout comment in PerspectiveTiles.h)
+    const auto kitTileName = [&](int c, int r) -> std::string
+    {
+        if (r > 0)
         {
-            const sf::Vector2u size = texture->getSize();
-            if (size.x > 0 and size.y > 0)
+            if (c == PTG::wallFrontStartIndex(P))
             {
-                // params matching THIS kit so the variant indices line
-                // up even for a baked/snapshot copy with another depth
-                using PTG = RyuSuite::PerspectiveTileGenerator;
-                PTG::Params P = mPerspectiveParams;
-                P.tilesetId = tilesetId;
-                const auto* info
-                    = mWorld->getTextureRegistry().tileset(tilesetId);
-                if (info != nullptr and info->tileWidth > 0
-                    and info->tileHeight > 0)
-                {
-                    P.tileWidthPx = info->tileWidth;
-                    P.tileHeightPx = info->tileHeight;
-                }
-                const int tw = std::max(P.tileWidthPx, 1);
-                const int th = std::max(P.tileHeightPx, 1);
-                const int cols = static_cast<int>(size.x) / tw;
-                // perspective kit layout: 6k+3 columns - anything
-                // else is not a kit: render no previews
-                if (cols < 9 or (cols - 3) % 6 != 0) { return; }
-                int k = (cols - 3) / 6;
-                P.depthPx = k * th;
-                const PTG::Geometry geom = PTG::computeGeometry(P);
-                // descriptive name of one kit column (see the kit
-                // layout comment in PerspectiveTiles.h)
-                const auto kitTileName = [&](int c) -> std::string
-                {
-                    static constexpr const char* kind[3]
-                        = { "start", "full", "end" };
-                    if (c < 3 * k)
-                    {
-                        return fmt::format(
-                            "top band row {} (from bottom): {}",
-                            c / 3, kind[c % 3]);
-                    }
-                    if (c == 3 * k)
-                    {
-                        return std::string("front: frontStart");
-                    }
-                    if (c == 3 * k + 1)
-                    {
-                        return std::string("front: frontFull");
-                    }
-                    if (c < 6 * k + 2)
-                    {
-                        const int m = c - (3 * k + 2);
-                        return fmt::format(
-                            "mirrored top band row {} (from bottom): "
-                            "{}",
-                            m / 3, kind[m % 3]);
-                    }
-                    return std::string("front: frontStartM");
-                };
-                sf::Sprite sprite(*texture);
-                ImDrawList* drawList = ImGui::GetWindowDrawList();
-                // the editor's tool/marker orange
-                const ImU32 marker = ImGui::GetColorU32(
-                    ImVec4(1.f, 0.55f, 0.f, 0.40f));
+                return std::string(
+                    "wall/pillar front: start (dark side strip, loops)");
+            }
+            if (c == PTG::wallFrontFullIndex(P))
+            {
+                return std::string("wall/pillar front: full (loops)");
+            }
+            if (c == PTG::wallFrontStartMIndex(P))
+            {
+                return std::string(
+                    "wall/pillar front: start mirrored (loops)");
+            }
+            return std::string("empty");
+        }
+        static constexpr const char* kind[3] = { "start", "full", "end" };
+        if (c < 3 * k)
+        {
+            return fmt::format("top band row {} (from bottom): {}", c / 3,
+                               kind[c % 3]);
+        }
+        if (c == 3 * k) { return std::string("front: frontStart"); }
+        if (c == 3 * k + 1) { return std::string("front: frontFull"); }
+        if (c < 6 * k + 2)
+        {
+            const int m = c - (3 * k + 2);
+            return fmt::format(
+                "mirrored top band row {} (from bottom): {}", m / 3,
+                kind[m % 3]);
+        }
+        return std::string("front: frontStartM");
+    };
+    sf::Sprite sprite(*texture);
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+    // the editor's tool/marker orange
+    const ImU32 marker = ImGui::GetColorU32(
+        ImVec4(1.f, 0.55f, 0.f, 0.40f));
 
-                // raw kit preview, scaled up; hover marks the kit
-                // tile, click picks it as the brush
-                const float scale
-                    = std::min(360.f / size.x, 128.f / size.y);
-                const ImVec2 kitSize{ size.x * scale, size.y * scale };
-                ImGui::Image(sprite, kitSize);
-                const ImVec2 kitMin = ImGui::GetItemRectMin();
-                const ImVec2 kitMax = ImGui::GetItemRectMax();
-                const ImVec2 mouse = ImGui::GetIO().MousePos;
-                int hoverKitCol = -1;
-                if (mouse.x >= kitMin.x and mouse.x < kitMax.x
-                    and mouse.y >= kitMin.y and mouse.y < kitMax.y)
-                {
-                    hoverKitCol = std::clamp(
-                        static_cast<int>(
-                            (mouse.x - kitMin.x) / (tw * scale)),
-                        0, std::max(cols - 1, 0));
-                }
-                // the kit tile hovered in the tile grid of the tile
-                // collision editor is marked here as well (in
-                // addition to the mouse hovering the preview itself)
-                const int markedKitCol
-                    = hoverKitCol >= 0 ? hoverKitCol : markKitCol;
-                if (markedKitCol >= 0 and markedKitCol < cols)
-                {
-                    drawList->AddRectFilled(
-                        { kitMin.x + markedKitCol * tw * scale, kitMin.y },
-                        { kitMin.x + (markedKitCol + 1) * tw * scale,
-                          kitMax.y },
-                        marker);
-                }
-                if (ImGui::IsItemHovered())
-                {
-                    if (hoverKitCol >= 0)
-                    {
-                        ImGui::SetTooltip(
-                            "kit col %d: %s - click to pick as brush",
-                            hoverKitCol,
-                            kitTileName(hoverKitCol).c_str());
-                    }
-                    if (hoverKitCol >= 0 and ImGui::IsItemClicked())
-                    {
-                        mEditTextureId = P.tilesetId;
-                        mEditTileCol = hoverKitCol;
-                        mEditTileRow = 0;
-                        if (tileToolActive()) { syncTileGridToBrush(); }
-                    }
-                }
+    // raw kit preview, scaled up; hover marks the kit tile, click
+    // picks it as the brush
+    const float scale = std::min(360.f / size.x, 128.f / size.y);
+    const ImVec2 kitSize{ size.x * scale, size.y * scale };
+    ImGui::Image(sprite, kitSize);
+    const ImVec2 kitMin = ImGui::GetItemRectMin();
+    const ImVec2 kitMax = ImGui::GetItemRectMax();
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    int hoverKitCol = -1;
+    int hoverKitRow = -1;
+    if (mouse.x >= kitMin.x and mouse.x < kitMax.x and mouse.y >= kitMin.y
+        and mouse.y < kitMax.y)
+    {
+        hoverKitCol = std::clamp(
+            static_cast<int>((mouse.x - kitMin.x) / (tw * scale)), 0,
+            std::max(cols - 1, 0));
+        hoverKitRow = std::clamp(
+            static_cast<int>((mouse.y - kitMin.y) / (th * scale)), 0,
+            std::max(kitRows - 1, 0));
+    }
+    // the kit tile hovered in the tile grid of the tile collision
+    // editor is marked here as well (in addition to the mouse
+    // hovering the preview itself)
+    const int markedKitCol = hoverKitCol >= 0 ? hoverKitCol : markKitCol;
+    const int markedKitRow = hoverKitCol >= 0 ? hoverKitRow
+                                             : std::max(markKitRow, 0);
+    if (markedKitCol >= 0 and markedKitCol < cols
+        and markedKitRow >= 0 and markedKitRow < kitRows)
+    {
+        drawList->AddRectFilled(
+            { kitMin.x + markedKitCol * tw * scale,
+              kitMin.y + markedKitRow * th * scale },
+            { kitMin.x + (markedKitCol + 1) * tw * scale,
+              kitMin.y + (markedKitRow + 1) * th * scale },
+            marker);
+    }
+    if (ImGui::IsItemHovered())
+    {
+        if (hoverKitCol >= 0)
+        {
+            ImGui::SetTooltip("kit col %d row %d: %s - click to pick as "
+                              "brush",
+                              hoverKitCol, hoverKitRow,
+                              kitTileName(hoverKitCol, hoverKitRow).c_str());
+        }
+        if (hoverKitCol >= 0 and ImGui::IsItemClicked())
+        {
+            mEditTextureId = tilesetId;
+            mEditTileCol = hoverKitCol;
+            mEditTileRow = hoverKitRow;
+            if (tileToolActive()) { syncTileGridToBrush(); }
+        }
+    }
 
-                // assembled plate train preview: 3 plates = 4 cell
-                // columns, composed exactly like plate paint places
-                // them (same variant choice per cell)
-                ImGui::Spacing();
-                ImGui::TextDisabled(
-                    "assembled plate train (3 plates) - hover a "
-                    "cell:");
-                const int trainCols = 4;
-                const float cellScale = std::min(
-                    360.f / (trainCols * tw),
-                    160.f / ((k + 1) * th));
-                const ImVec2 cellSize{ tw * cellScale, th * cellScale };
-                const bool flip = geom.shear < 0;
-                const bool visRight = mPlatePaintRightLean or flip;
-                const bool baseCols = (visRight == flip);
-                const int startCol = visRight ? trainCols - 1 : 0;
-                const int endCol = visRight ? 0 : trainCols - 1;
-                for (int row = 0; row <= k; ++row)
+    // assembled previews: exactly the tiles the paint modes place, so
+    // the composition of the kit is visible at a glance
+    const bool flip = geom.shear < 0;
+    const bool visRight = mPlatePaintRightLean or flip;
+    const bool baseCols = (visRight == flip);
+    const auto drawAssembly = [&](const char* label, int widthCells,
+                                  int frontRowsV, bool wallFace)
+    {
+        ImGui::Spacing();
+        ImGui::TextDisabled("%s - hover a cell:", label);
+        const float cellScale = std::min(
+            360.f / static_cast<float>(widthCells * tw),
+            160.f / static_cast<float>((k + frontRowsV) * th));
+        const ImVec2 cellSize{ tw * cellScale, th * cellScale };
+        const int startCol = visRight ? widthCells - 1 : 0;
+        const int endCol = visRight ? 0 : widthCells - 1;
+        for (int row = 0; row <= k - 1 + frontRowsV; ++row)
+        {
+            for (int col = 0; col < widthCells; ++col)
+            {
+                int kitCol = 0;
+                int kitRow = 0;
+                if (row < k)
                 {
-                    for (int col = 0; col < trainCols; ++col)
+                    // band row counted from the band bottom
+                    const int r = (k - 1) - row;
+                    if (col == startCol)
                     {
-                        int kitCol;
-                        if (row < k)
-                        {
-                            // band row counted from the band bottom
-                            const int r = (k - 1) - row;
-                            if (col == startCol)
-                            {
-                                kitCol = baseCols
-                                    ? PTG::topStartIndex(P, r)
-                                    : PTG::topStartMIndex(P, r);
-                            }
-                            else if (col == endCol)
-                            {
-                                kitCol = baseCols
-                                    ? PTG::topEndIndex(P, r)
-                                    : PTG::topEndMIndex(P, r);
-                            }
-                            else
-                            {
-                                kitCol = baseCols
-                                    ? PTG::topFullIndex(P, r)
-                                    : PTG::topFullMIndex(P, r);
-                            }
-                        }
-                        else
-                        {
-                            kitCol = col == startCol
-                                ? (baseCols ? PTG::frontStartIndex(P)
-                                            : PTG::frontStartMIndex(P))
-                                : PTG::frontFullIndex(P);
-                        }
-                        sprite.setTextureRect(
-                            sf::IntRect({ kitCol * tw, 0 }, { tw, th }));
-                        ImGui::Image(sprite, cellSize);
-                        // the hovered cell is marked; cells built from
-                        // the kit tile hovered in the collision editor's
-                        // tile grid are marked as well
-                        const bool cellHovered = ImGui::IsItemHovered();
-                        if (cellHovered or kitCol == markKitCol)
-                        {
-                            const ImVec2 cellMin = ImGui::GetItemRectMin();
-                            const ImVec2 cellMax = ImGui::GetItemRectMax();
-                            drawList->AddRectFilled(cellMin, cellMax,
-                                                    marker);
-                        }
-                        if (cellHovered)
-                        {
-                            ImGui::SetTooltip(
-                                "plate cell (%d, %d): %s", col, row,
-                                kitTileName(kitCol).c_str());
-                        }
-                        if (col < trainCols - 1) { ImGui::SameLine(); }
+                        kitCol = baseCols ? PTG::topStartIndex(P, r)
+                                          : PTG::topStartMIndex(P, r);
+                    }
+                    else if (col == endCol)
+                    {
+                        kitCol = baseCols ? PTG::topEndIndex(P, r)
+                                          : PTG::topEndMIndex(P, r);
+                    }
+                    else
+                    {
+                        kitCol = baseCols ? PTG::topFullIndex(P, r)
+                                          : PTG::topFullMIndex(P, r);
                     }
                 }
+                else if (not wallFace)
+                {
+                    kitCol = col == startCol
+                        ? (baseCols ? PTG::frontStartIndex(P)
+                                    : PTG::frontStartMIndex(P))
+                        : PTG::frontFullIndex(P);
+                }
+                else
+                {
+                    // wall/pillar face: the near-end column carries the
+                    // box side strip, every other column the plain
+                    // loopable front rectangle
+                    kitRow = wallRowIdx;
+                    kitCol = col == startCol
+                        ? (baseCols ? PTG::wallFrontStartIndex(P)
+                                    : PTG::wallFrontStartMIndex(P))
+                        : PTG::wallFrontFullIndex(P);
+                }
+                sprite.setTextureRect(
+                    sf::IntRect({ kitCol * tw, kitRow * th }, { tw, th }));
+                ImGui::Image(sprite, cellSize);
+                // the hovered cell is marked; cells built from the kit
+                // tile hovered in the collision editor's tile grid are
+                // marked as well
+                const bool cellHovered = ImGui::IsItemHovered();
+                if (cellHovered
+                    or (kitCol == markKitCol
+                        and kitRow == std::max(markKitRow, 0)))
+                {
+                    const ImVec2 cellMin = ImGui::GetItemRectMin();
+                    const ImVec2 cellMax = ImGui::GetItemRectMax();
+                    drawList->AddRectFilled(cellMin, cellMax, marker);
+                }
+                if (cellHovered)
+                {
+                    ImGui::SetTooltip("%s cell (%d, %d): %s", label, col, row,
+                                      kitTileName(kitCol, kitRow).c_str());
+                }
+                if (col < widthCells - 1) { ImGui::SameLine(); }
             }
         }
+    };
+
+    drawAssembly("assembled plate train (3 plates)", 4, 1, false);
+    if (wallRow)
+    {
+        drawAssembly("assembled wall (2 front rows)", 3, 2, true);
+        drawAssembly("assembled pillar (2 cells)", 2, 3, true);
     }
 }
 
@@ -4032,10 +4154,12 @@ Editor::drawPerspectiveTilesWindow()
         return;
     }
     ImGui::TextWrapped(
-        "Perspective plate kit: a plate is TWO grid rows - the light "
-        "top band (cols 0/1/2, 5) and the front band below (cols 3/4) "
-        "whose row height is the plate thickness. Cols 6-8 are the "
-        "flipped variants for the other direction. Written to "
+        "Perspective kit: plates, walls and pillars come from ONE "
+        "tileset, so they always share the same angle and depth. A "
+        "plate is its light top band (the depth) plus one front row "
+        "(the thickness); walls and pillars reuse the plate top band "
+        "and stack loopable 2D front rectangles below it (PoP style) "
+        "from the kit's second row. Written to "
         "assets/scenes/tilesets/ - paint it with the tile tools.");
 
     bool changed = false;
@@ -4093,6 +4217,15 @@ Editor::drawPerspectiveTilesWindow()
     changed |= colorEdit("Front", mPerspectiveParams.frontColor);
     changed |= colorEdit("Side (dark)", mPerspectiveParams.sideColor);
 
+    if (ImGui::Checkbox("Wall + pillar tiles (kit row 2)",
+                       &mPerspectiveParams.wallTiles))
+    {
+        changed = true;
+    }
+    ImGui::TextDisabled(
+        "walls and pillars reuse this angle + depth; their 2D front\n"
+        "rectangles loop, so a wall face of any height stacks them");
+
     if (ImGui::Checkbox("Auto-generate on change", &mPerspectiveAutoGenerate))
     {
         if (mPerspectiveAutoGenerate) { changed = true; }
@@ -4115,10 +4248,10 @@ Editor::drawPerspectiveTilesWindow()
     }
     ImGui::Spacing();
     ImGui::Separator();
-    ImGui::TextDisabled("Plate paint: a CLICK paints `Plates` plates");
-    ImGui::TextDisabled("as one train - one plate is 2 cells (start");
-    ImGui::TextDisabled("piece + body); the clicked cell is the 2nd");
-    ImGui::TextDisabled("cell of the 1st plate. DRAG extends it.");
+    ImGui::TextDisabled("Perspective paint: a CLICK paints a whole");
+    ImGui::TextDisabled("plate, wall or pillar from this ONE kit, so");
+    ImGui::TextDisabled("they always match in angle and depth; a DRAG");
+    ImGui::TextDisabled("extends the train / the wall width.");
     const bool plateAvailable
         = mWorld != nullptr
         and mWorld->getTextureRegistry().tileset(
@@ -4127,7 +4260,7 @@ Editor::drawPerspectiveTilesWindow()
     {
         ImGui::BeginDisabled(true);
     }
-    if (ImGui::Checkbox("Plate paint mode", &mPlatePaintActive))
+    if (ImGui::Checkbox("Perspective paint mode", &mPlatePaintActive))
     {
         if (mPlatePaintActive)
         {
@@ -4156,6 +4289,25 @@ Editor::drawPerspectiveTilesWindow()
             syncTileGridToBrush();
         }
     }
+    // what a click paints: all three modes compose the SAME kit, so
+    // a plate, a wall and a pillar share the angle and depth
+    if (ImGui::RadioButton("Plates##paintmode",
+                           mPerspectivePaint == PerspectivePaint::Plate))
+    {
+        mPerspectivePaint = PerspectivePaint::Plate;
+    }
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Walls##paintmode",
+                           mPerspectivePaint == PerspectivePaint::Wall))
+    {
+        mPerspectivePaint = PerspectivePaint::Wall;
+    }
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Pillars##paintmode",
+                           mPerspectivePaint == PerspectivePaint::Pillar))
+    {
+        mPerspectivePaint = PerspectivePaint::Pillar;
+    }
     if (ImGui::RadioButton("Sheared left##plate",
                            not mPlatePaintRightLean))
     {
@@ -4167,11 +4319,29 @@ Editor::drawPerspectiveTilesWindow()
     {
         mPlatePaintRightLean = true;
     }
-    // how many plates a click paints (each plate is 2 cells: the
-    // small start piece + the body); N plates span N+1 cell columns
-    // as one continuous train starting one cell left of the click
     ImGui::SetNextItemWidth(120.f);
-    ImGui::SliderInt("Plates", &mPlatePaintPlateCount, 1, 16, "%d");
+    switch (mPerspectivePaint)
+    {
+    case PerspectivePaint::Plate:
+        // how many plates a click paints (each plate is 2 cells: the
+        // small start piece + the body); N plates span N+1 cell
+        // columns as one continuous train starting one cell left of
+        // the click
+        ImGui::SliderInt("Plates", &mPlatePaintPlateCount, 1, 16, "%d");
+        break;
+    case PerspectivePaint::Wall:
+        // front rows below the top band: the wall face is a stack of
+        // the same loopable 2D front rectangle per column
+        ImGui::SliderInt("Wall height rows", &mWallPaintRows, 1, 32, "%d");
+        break;
+    case PerspectivePaint::Pillar:
+        ImGui::SliderInt("Pillar height rows", &mWallPaintRows, 1, 32,
+                         "%d");
+        ImGui::SetNextItemWidth(120.f);
+        ImGui::SliderInt("Pillar width cells", &mPillarWidthCells, 2, 16,
+                         "%d");
+        break;
+    }
     if (not plateAvailable)
     {
         ImGui::EndDisabled();
@@ -4219,8 +4389,9 @@ Editor::drawPerspectiveTilesWindow()
     ImGui::TextDisabled("kit (6k+3 tiles, k = depth rows): cols");
     ImGui::TextDisabled("3r/3r+1/3r+2 = band row r start/full/end;");
     ImGui::TextDisabled("then frontStart, frontFull, mirrored top");
-    ImGui::TextDisabled("tiles, frontStartM. Plate paint mode");
-    ImGui::TextDisabled("places them automatically per drag.");
+    ImGui::TextDisabled("tiles, frontStartM. Kit row 2 holds the wall");
+    ImGui::TextDisabled("front rectangles (start/full/startM). The");
+    ImGui::TextDisabled("paint modes place all of them per drag.");
     if (not mPerspectiveSnapshotId.empty())
     {
         ImGui::TextDisabled("last snapshot: %s",
@@ -5930,7 +6101,7 @@ Editor::drawTileCollisionEditor()
     // grid above is marked in both previews (kit column + every
     // plate train cell built from it)
     ImGui::Separator();
-    drawPerspectiveKitPreviews(mCollisionTilesetId, hoverCol);
+    drawPerspectiveKitPreviews(mCollisionTilesetId, hoverCol, hoverRow);
 
     ImGui::End();
 }

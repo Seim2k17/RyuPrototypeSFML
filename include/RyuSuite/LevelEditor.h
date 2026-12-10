@@ -255,14 +255,16 @@ class Editor
     /// assets/scenes/tilesets/ and registers it as a normal tileset
     /// (paint it with the tile tools; params persist in the settings json)
     void drawPerspectiveTilesWindow();
-    /// live kit + assembled plate train previews with orange hover
-    /// marking (shared by the Perspective tiles window and the tile
-    /// collision editor when a perspective kit is selected there);
-    /// \p markKitCol marks that kit column in the previews even when
-    /// the mouse is elsewhere (e.g. the tile hovered in the collision
-    /// editor's tile grid). Renders nothing for a non-kit tileset.
+    /// live kit + assembled plate train + assembled wall/pillar
+    /// previews with orange hover marking (shared by the Perspective
+    /// tiles window and the tile collision editor when a perspective
+    /// kit is selected there); \p markKitCol/\p markKitRow mark that
+    /// kit tile in the previews even when the mouse is elsewhere
+    /// (e.g. the tile hovered in the collision editor's tile grid).
+    /// Renders nothing for a non-kit tileset.
     void drawPerspectiveKitPreviews(const std::string& tilesetId,
-                                    int markKitCol = -1);
+                                    int markKitCol = -1,
+                                    int markKitRow = 0);
     /// writes the current perspective-tile params into the tileset png +
     /// sidecar, refreshes it in the registry and hands it to the brush
     void generatePerspectiveTileset();
@@ -272,10 +274,25 @@ class Editor
     /// id of the last saved permanent snapshot (frozen tileset copy)
     std::string mPerspectiveSnapshotId;
 
-    /// plate paint mode: a TilePlacer drag paints a WHOLE perspective
-    /// plate (top band + front band) - the tool picks the correct kit
-    /// tile for every cell of the dragged region (ends, seams, front)
+    /// perspective paint mode: a TilePlacer drag paints a WHOLE
+    /// perspective structure - the tool picks the correct kit tile
+    /// for every cell of the dragged region (ends, seams, front).
+    /// Plates, walls and pillars come from the SAME kit and therefore
+    /// share its angle and depth
     bool mPlatePaintActive{false};
+    /// what a perspective drag paints: a plate (top band + thickness
+    /// row), a wall (top band + a stack of loopable 2D front rects) or
+    /// a pillar (the narrowest closed quader of the same kit)
+    enum class PerspectivePaint { Plate, Wall, Pillar };
+    PerspectivePaint mPerspectivePaint{PerspectivePaint::Plate};
+    /// wall/pillar paint: front rows stacked below the top band (they
+    /// repeat the same seamless front rectangle per column)
+    int mWallPaintRows{3};
+    /// pillar paint: width of the pillar in grid cells; 2 is the
+    /// narrowest closed quader (side strip + top face + front face)
+    int mPillarWidthCells{2};
+    /// object-list group name of the current perspective paint mode
+    const char* perspectiveGroupName() const;
     /// perspective direction of plate painting: sheared right = the
     /// mirrored kit (cols 5-8), sheared left = cols 0-4
     bool mPlatePaintRightLean{false};
@@ -286,10 +303,12 @@ class Editor
     int mPlatePaintPlateCount{1};
     /// grid cell the plate stroke started in (top band anchor)
     sf::Vector2i mPlateStrokeAnchorCell{0, 0};
-    /// repaints the plate of the current stroke (anchor cell .. \p
-    /// currentCell) with the correct kit tiles; erases the tiles the
-    /// stroke placed so far first, so the plate follows the drag live
-    void paintPlateForStroke(const sf::Vector2i& currentCell);
+    /// repaints the perspective structure of the current stroke
+    /// (anchor cell .. \p currentCell) with the correct kit tiles - a
+    /// plate, a wall or a pillar, see mPerspectivePaint; erases the
+    /// tiles the stroke placed so far first, so it follows the drag
+    /// live
+    void paintPerspectiveStroke(const sf::Vector2i& currentCell);
     /// id of the PARAMETER-BAKED copy of the current perspective kit
     /// (deterministic id from the params); generates the png+sidecar
     /// on first use. ALL painting happens on the baked copy so
