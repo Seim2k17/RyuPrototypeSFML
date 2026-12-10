@@ -14,15 +14,35 @@
  * at each cell boundary; all diagonals are parallel and rise at
  * the perspective angle. Backgrounds are transparent.
  *
- * Kit layout (1 row of 6k+3 columns, cell = tile size, k = top
- * band rows): with r = top band row counted from the band BOTTOM
- * (r=0 adjacent to the front band):
+ * Kit layout (6k+3 columns, cell = tile size, k = top band rows):
+ * with r = top band row counted from the band BOTTOM (r=0 adjacent
+ * to the front band):
  *   cols 3r+0/3r+1/3r+2 = Start/Full/End tile of band row r
  *   col  3k     = FrontStart (dark side triangle at the near end)
  *   col  3k+1   = FrontFull
  *   cols 3k+2 + 3r + kind = mirrored top tiles (flipped direction)
  *   col  6k+2   = FrontStartM
  * FrontFull is direction neutral.
+ *
+ * WALLS AND PILLARS live in the SAME kit image, in kit ROW 1 (row 0
+ * is the plate row above): they reuse the plate top band tiles of
+ * row 0 unchanged - a wall or pillar head therefore has exactly the
+ * plate's ANGLE and DEPTH - and add vertically loopable 2D front
+ * rectangles below it (PoP 1989 style):
+ *   row 1, col 3k   = WallFrontStart (side strip at the near end)
+ *   row 1, col 3k+1 = WallFrontFull  (plain loopable rectangle)
+ *   row 1, col 6k+2 = WallFrontStartM (strip on the other edge,
+ *                     for the mirrored shear direction)
+ * Every other row 1 cell stays transparent (no collision). Wall and
+ * pillar fronts are seamless vertically, so a wall face of any
+ * height is a stack of the SAME tile per column.
+ *
+ * Wall assembly (perspective sheared LEFT): top band rows exactly
+ * like a plate, then h >= 1 front rows: the near-end column uses
+ * WallFrontStart, every other column WallFrontFull. A PILLAR is the
+ * narrowest closed quader of the same construction (2 cells wide,
+ * side strip + top face + front face); it is painted with its
+ * pillar width in cells, so it stays a box, never a rounded column.
  *
  * Plate assembly (perspective sheared LEFT, as in the example):
  *   top band rows (topmost first): [End_{k-1}][Full_{k-1}] ...
@@ -79,6 +99,10 @@ class PerspectiveTileGenerator
         /// (classic PoP floor feel), the rest of the plate is
         /// decoration; false = full-cell collision everywhere
         bool thinWalkCollision = true;
+        /// render the wall + pillar front tiles into kit ROW 1 of the
+        /// same image (same angle and depth as the plate top band);
+        /// false = the classic single-row plate-only kit
+        bool wallTiles = true;
     };
 
     /// geometry of one parameter set: cell size, shear, band rows
@@ -95,12 +119,21 @@ class PerspectiveTileGenerator
         int topRows = 1;
         /// effective plate depth in px (topRows * height)
         int depth = 0;
+        /// kit image rows: 1 = plates only, 2 = plate row + wall row
+        int rows = 1;
     };
 
     static Geometry computeGeometry(const Params& params);
 
     /// kit column count of one parameter set (6*topRows + 3)
     static int kitColumnCount(const Params& params);
+
+    /// kit image rows: 1 = plates only, 2 = plate row + wall row
+    static int kitRowCount(const Params& params);
+
+    /// kit row holding the wall + pillar front tiles (1 when they are
+    /// enabled, -1 when the kit is plate-only)
+    static int wallRowIndex(const Params& params);
 
     /// kit column indices (see class comment)
     static int topStartIndex(const Params& params, int rowFromBottom);
@@ -113,10 +146,26 @@ class PerspectiveTileGenerator
     static int topEndMIndex(const Params& params, int rowFromBottom);
     static int frontStartMIndex(const Params& params);
 
+    /// wall/pillar front tile column indices (kit row wallRowIndex());
+    /// the near-end strip of the box side, the loopable rectangle and
+    /// its mirrored (other side) counterpart
+    static int wallFrontStartIndex(const Params& params);
+    static int wallFrontFullIndex(const Params& params);
+    static int wallFrontStartMIndex(const Params& params);
+
+    /// true when \p variant is one of the three wall front columns
+    static bool isWallFrontColumn(const Params& params, int variant);
+
     /// renders one variant tile into \p tile (transparent
     /// background); \p variant indexes the kit columns
     static void renderTile(sf::Image& tile, const Params& params,
                            int variant);
+
+    /// renders one wall/pillar front tile of kit row 1 into \p tile
+    /// (transparent background); \p variant indexes the kit columns,
+    /// non-wall-front columns stay fully transparent
+    static void renderWallTile(sf::Image& tile, const Params& params,
+                               int variant);
 
     /// renders the whole kit image from \p params
     static sf::Image renderTileset(const Params& params);

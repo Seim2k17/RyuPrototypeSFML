@@ -121,6 +121,7 @@ PerspectiveTileGenerator::computeGeometry(const Params& params)
         (std::max(2, params.depthPx) + g.height / 2) / g.height,
         1, maxRows);
     g.depth = g.topRows * g.height;
+    g.rows = params.wallTiles ? 2 : 1;
     return g;
 }
 
@@ -130,6 +131,18 @@ int
 PerspectiveTileGenerator::kitColumnCount(const Params& params)
 {
     return 6 * computeGeometry(params).topRows + 3;
+}
+
+int
+PerspectiveTileGenerator::kitRowCount(const Params& params)
+{
+    return computeGeometry(params).rows;
+}
+
+int
+PerspectiveTileGenerator::wallRowIndex(const Params& params)
+{
+    return computeGeometry(params).rows > 1 ? 1 : -1;
 }
 
 int
@@ -190,6 +203,35 @@ int
 PerspectiveTileGenerator::frontStartMIndex(const Params& params)
 {
     return 6 * computeGeometry(params).topRows + 2;
+}
+
+// ---- wall/pillar front tiles (kit row 1, same columns as the plate
+// front tiles of row 0) ---------------------------------------------------
+
+int
+PerspectiveTileGenerator::wallFrontStartIndex(const Params& params)
+{
+    return 3 * computeGeometry(params).topRows;
+}
+
+int
+PerspectiveTileGenerator::wallFrontFullIndex(const Params& params)
+{
+    return 3 * computeGeometry(params).topRows + 1;
+}
+
+int
+PerspectiveTileGenerator::wallFrontStartMIndex(const Params& params)
+{
+    return 6 * computeGeometry(params).topRows + 2;
+}
+
+bool
+PerspectiveTileGenerator::isWallFrontColumn(const Params& params, int variant)
+{
+    return variant == wallFrontStartIndex(params)
+        or variant == wallFrontFullIndex(params)
+        or variant == wallFrontStartMIndex(params);
 }
 
 void
@@ -309,6 +351,40 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     }
 }
 
+void
+PerspectiveTileGenerator::renderWallTile(sf::Image& tile,
+                                         const Params& params, int variant)
+{
+    const Geometry g = computeGeometry(params);
+    if (g.rows < 2 or not isWallFrontColumn(params, variant)) { return; }
+    const int w = g.width;
+    const int h = g.height;
+    const int s = std::min(std::abs(g.shear), w - 1);
+    // the near-end side strip sits on the right of the base tile (the
+    // side face is seen LEFT of the front face); the mirrored variant
+    // and an angle > 90 deg flip it to the other edge. The strip has
+    // the same width as the top band's dark side, so the wall face
+    // continues the plate's side face seamlessly
+    const bool mirror = (variant == wallFrontStartMIndex(params))
+        != (g.shear < 0);
+
+    // 2D rectangle front face: the FULL rect is loopable in both
+    // directions - a wall face of any height is a stack of the same
+    // tile, and any number of wall faces tile horizontally
+    if (variant == wallFrontFullIndex(params) or s <= 0)
+    {
+        fillRect(tile, 0, 0, w - 1, h - 1, params.frontColor);
+        return;
+    }
+    // near-end cap: the box side strip plus the background left of
+    // the visible face - it lines up with the dark side of the top
+    // band's bottom edge, so the side face runs on unbroken into the
+    // wall face below (mirrored: on the other edge, for the other
+    // shear direction)
+    if (mirror) { fillRect(tile, 0, 0, s - 1, h - 1, params.sideColor); }
+    else { fillRect(tile, w - s, 0, w - 1, h - 1, params.sideColor); }
+}
+
 sf::Image
 PerspectiveTileGenerator::renderTileset(const Params& params)
 {
@@ -316,19 +392,21 @@ PerspectiveTileGenerator::renderTileset(const Params& params)
     const int count = kitColumnCount(params);
     sf::Image tileset{ sf::Vector2u{
                            static_cast<unsigned>(g.width * count),
-                           static_cast<unsigned>(g.height) },
+                           static_cast<unsigned>(g.height * g.rows) },
                        sf::Color::Transparent };
-    sf::Image tile{ sf::Vector2u{ static_cast<unsigned>(g.width),
-                                   static_cast<unsigned>(g.height) },
-                    sf::Color::Transparent };
-    for (int col = 0; col < count; ++col)
+    for (int row = 0; row < g.rows; ++row)
     {
-        tile = sf::Image{ sf::Vector2u{ static_cast<unsigned>(g.width),
-                                        static_cast<unsigned>(g.height) },
-                          sf::Color::Transparent };
-        renderTile(tile, params, col);
-        tileset.copy(tile, sf::Vector2u{
-                               static_cast<unsigned>(col * g.width), 0 });
+        for (int col = 0; col < count; ++col)
+        {
+            sf::Image tile{ sf::Vector2u{ static_cast<unsigned>(g.width),
+                                          static_cast<unsigned>(g.height) },
+                            sf::Color::Transparent };
+            if (row == 0) { renderTile(tile, params, col); }
+            else { renderWallTile(tile, params, col); }
+            tileset.copy(tile, sf::Vector2u{
+                                   static_cast<unsigned>(col * g.width),
+                                   static_cast<unsigned>(row * g.height) });
+        }
     }
     return tileset;
 }
@@ -359,6 +437,8 @@ PerspectiveTileGenerator::generate(const Params& params,
     const Geometry g = computeGeometry(params);
     const int kitCols = kitColumnCount(params);
     nlohmann::json tiles = nlohmann::json::object();
+    const nlohmann::json noCollision
+        = nlohmann::json{ { "collision", "none" } };
     if (params.thinWalkCollision)
     {
         // solid strip at the very top of every top-band tile: the
@@ -370,10 +450,25 @@ PerspectiveTileGenerator::generate(const Params& params,
             const bool frontTile = col == 3 * g.topRows
                 or col == 3 * g.topRows + 1 or col == kitCols - 1;
             tiles[fmt::format("{},0", col)] = frontTile
-                ? nlohmann::json{ { "collision", "none" } }
+                ? noCollision
                 : nlohmann::json{ { "collision", "rect" },
                                   { "rect", nlohmann::json::array(
                                       { 0, 0, g.width, stripH }) } };
+        }
+    }
+    if (g.rows > 1)
+    {
+        // wall/pillar row: the three front rectangles are solid walls
+        // (full-cell collision), every other cell of this row is
+        // transparent and must not collide at all
+        for (int col = 0; col < kitCols; ++col)
+        {
+            tiles[fmt::format("{},{}", col, 1)]
+                = isWallFrontColumn(params, col)
+                ? nlohmann::json{ { "collision", "rect" },
+                                  { "rect", nlohmann::json::array(
+                                      { 0, 0, g.width, g.height }) } }
+                : noCollision;
         }
     }
     const nlohmann::json json = {
@@ -398,11 +493,12 @@ PerspectiveTileGenerator::generate(const Params& params,
     {
         return false;
     }
-    fmt::print("PerspectiveTiles: generated plate kit '{}' ({} tiles of "
-               "{}x{}, depth {} px = {} rows, angle {} deg).\n",
-               params.tilesetId, kitColumnCount(params),
+    fmt::print("PerspectiveTiles: generated plate kit '{}' ({}x{} tiles of "
+               "{}x{}, depth {} px = {} rows, angle {} deg{}).\n",
+               params.tilesetId, kitColumnCount(params), g.rows,
                params.tileWidthPx, params.tileHeightPx, g.depth, g.topRows,
-               params.angleDeg);
+               params.angleDeg,
+               g.rows > 1 ? ", incl. wall + pillar front row" : "");
     return true;
 }
 
@@ -431,6 +527,7 @@ PerspectiveTileGenerator::bakedTilesetId(const Params& params)
     mix(params.frontColor.toInteger());
     mix(params.sideColor.toInteger());
     mix(params.thinWalkCollision ? 1u : 0u);
+    mix(params.wallTiles ? 1u : 0u);
     return fmt::format("{}_{:08x}", params.tilesetId, hash);
 }
 
