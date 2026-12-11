@@ -255,9 +255,9 @@ class Editor
     /// assets/scenes/tilesets/ and registers it as a normal tileset
     /// (paint it with the tile tools; params persist in the settings json)
     void drawPerspectiveTilesWindow();
-    /// live kit + assembled plate train + assembled wall/pillar
-    /// previews with orange hover marking (shared by the Perspective
-    /// tiles window and the tile collision editor when a perspective
+    /// live kit + assembled plate + assembled wall/pillar previews
+    /// with orange hover marking (shared by the Perspective tiles
+    /// window and the tile collision editor when a perspective
     /// kit is selected there); \p markKitCol/\p markKitRow mark that
     /// kit tile in the previews even when the mouse is elsewhere
     /// (e.g. the tile hovered in the collision editor's tile grid).
@@ -276,31 +276,31 @@ class Editor
 
     /// perspective paint mode: a TilePlacer drag paints a WHOLE
     /// perspective structure - the tool picks the correct kit tile
-    /// for every cell of the dragged region (ends, seams, front).
-    /// Plates, walls and pillars come from the SAME kit and therefore
-    /// share its angle and depth
+    /// for every cell of the dragged region (near/far end of the top
+    /// band, seams, front faces). Plates, walls and pillars come from
+    /// the SAME kit, cover whole cells and therefore share its angle
+    /// and depth AND abut on the grid
     bool mPlatePaintActive{false};
-    /// what a perspective drag paints: a plate (top band + thickness
-    /// row), a wall (top band + a stack of loopable 2D front rects) or
-    /// a pillar (the narrowest closed quader of the same kit)
+    /// what a perspective drag paints: a plate (top band + one
+    /// thickness row), a wall (top band + a stack of loopable 2D wall
+    /// surface rects) or a pillar (top band + the plate front face as
+    /// a shaft, i.e. a closed quader)
     enum class PerspectivePaint { Plate, Wall, Pillar };
     PerspectivePaint mPerspectivePaint{PerspectivePaint::Plate};
-    /// wall/pillar paint: front rows stacked below the top band (they
-    /// repeat the same seamless front rectangle per column)
+    /// wall/pillar paint: front rows below the top band; a drag past
+    /// them extends the face further down (whichever is larger wins)
     int mWallPaintRows{3};
-    /// pillar paint: width of the pillar in grid cells; 2 is the
-    /// narrowest closed quader (side strip + top face + front face)
+    /// pillar paint: shaft width in grid cells (1 = the narrowest
+    /// column)
     int mPillarWidthCells{2};
     /// object-list group name of the current perspective paint mode
     const char* perspectiveGroupName() const;
-    /// perspective direction of plate painting: sheared right = the
-    /// mirrored kit (cols 5-8), sheared left = cols 0-4
+    /// perspective direction of plate painting: sheared right uses
+    /// the kit's MIRRORED columns, sheared left the base ones
     bool mPlatePaintRightLean{false};
-    /// plate paint: how many plates a click paints; one plate is
-    /// TWO cells (the small start piece + the plate body), so N
-    /// plates span N+1 cell columns - the clicked cell is the
-    /// second cell of the first plate
-    int mPlatePaintPlateCount{1};
+    /// plate paint: width of the painted plate in grid cells; the
+    /// clicked cell is its top-left cell and a drag extends it
+    int mPlatePaintWidthCells{1};
     /// grid cell the plate stroke started in (top band anchor)
     sf::Vector2i mPlateStrokeAnchorCell{0, 0};
     /// repaints the perspective structure of the current stroke

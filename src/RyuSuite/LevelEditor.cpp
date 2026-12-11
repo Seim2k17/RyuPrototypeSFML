@@ -2473,6 +2473,9 @@ Editor::saveEditorSettings()
         {"front", nlohmann::json::array(
             { mPerspectiveParams.frontColor.r, mPerspectiveParams.frontColor.g,
               mPerspectiveParams.frontColor.b })},
+        {"wall", nlohmann::json::array(
+            { mPerspectiveParams.wallColor.r, mPerspectiveParams.wallColor.g,
+              mPerspectiveParams.wallColor.b })},
         {"side", nlohmann::json::array(
             { mPerspectiveParams.sideColor.r,
               mPerspectiveParams.sideColor.g,
@@ -2586,6 +2589,10 @@ Editor::loadEditorSettings()
                 perspective.contains("front") ? perspective["front"]
                                               : nlohmann::json(),
                 sf::Color(215, 123, 186));
+            mPerspectiveParams.wallColor = loadColor(
+                perspective.contains("wall") ? perspective["wall"]
+                                             : nlohmann::json(),
+                sf::Color(118, 66, 102));
             mPerspectiveParams.sideColor = loadColor(
                 perspective.contains("side") ? perspective["side"]
                     : (perspective.contains("shadow")
@@ -3028,9 +3035,9 @@ Editor::paintPerspectiveStroke(const sf::Vector2i& currentCell)
         if (info->tileWidth <= 0 or info->tileHeight <= 0) { return 0; }
         const int cols = static_cast<int>(texture->getSize().x)
             / info->tileWidth;
-        // perspective kit layout: 6k+3 columns
-        if (cols < 9 or (cols - 3) % 6 != 0) { return 0; }
-        return (cols - 3) / 6;
+        // perspective kit layout: 6k+5 columns
+        if (cols < 11 or (cols - 5) % 6 != 0) { return 0; }
+        return (cols - 5) / 6;
     };
     std::string tilesetId;
     int k = 0;
@@ -3068,10 +3075,10 @@ Editor::paintPerspectiveStroke(const sf::Vector2i& currentCell)
     kit.wallTiles = kitRasterRows > 1;
     const PTG::Geometry geom = PTG::computeGeometry(kit);
     const bool hasWallRow = geom.rows > 1;
-    if (mPerspectivePaint != PerspectivePaint::Plate and not hasWallRow)
+    if (mPerspectivePaint == PerspectivePaint::Wall and not hasWallRow)
     {
-        fmt::print("LevelEditor: kit '{}' has no wall/pillar row - enable "
-                   "'Wall + pillar tiles' and regenerate it.\n",
+        fmt::print("LevelEditor: kit '{}' has no wall surface row - enable "
+                   "'Wall surface tiles' and regenerate it.\n",
                    tilesetId);
         return;
     }
@@ -3102,105 +3109,73 @@ Editor::paintPerspectiveStroke(const sf::Vector2i& currentCell)
     const bool visRight = mPlatePaintRightLean or flip;
     const bool baseCols = (visRight == flip);
 
-    // columns and the top band's first row, per paint mode
+    // columns and the top band's top row, per paint mode. Every piece
+    // covers whole cells: its front faces fill their cells and its top
+    // band sits on the k rows above them, so pieces abut on the grid
+    // whatever their width. The clicked cell is the piece's TOP-LEFT
+    // cell. A drag extends it: horizontally for the plates (and for
+    // the wall width) and vertically for the wall / pillar height.
     int colFrom = mPlateStrokeAnchorCell.x;
     int colTo = mPlateStrokeAnchorCell.x;
     int topRow = std::max(mPlateStrokeAnchorCell.y, 0);
+    int frontRows = 1;
     if (mPerspectivePaint == PerspectivePaint::Plate)
     {
-        // `Plates` plates per click: one plate is TWO cells (the small
-        // start piece + the plate body) and k+1 cells tall (the k top-
-        // band rows + the front row below). The CLICKED cell is the
-        // second cell of the first plate - so the train starts one
-        // cell left of the click, and for uneven plate counts the
-        // clicked cell sits at the middle plate. Vertically the
-        // clicked cell is the plate's center. A drag extends the
-        // train to the cursor.
+        // a plate is ONE front row (its thickness) below the k band
+        // rows; it is `Plate width cells` cells wide and the drag
+        // extends it to the right
+        colFrom = mPlateStrokeAnchorCell.x;
+        colTo = colFrom + std::clamp(mPlatePaintWidthCells, 1, 64) - 1;
+        colTo = std::max(colTo, currentCell.x);
+        // vertically the clicked cell is the plate's centre
         const int plateHeight = k + 1;
         topRow = std::max(
             0, std::min(mPlateStrokeAnchorCell.y, currentCell.y)
                    - (plateHeight - 1) / 2);
-        // horizontal: a plate is TWO cells - the small start piece in
-        // its first cell and the plate's body in the second. A plain
-        // click paints `Plates` plates as one continuous train: the
-        // clicked cell is the SECOND cell of the first plate (its
-        // start piece sits one cell left of it), so N plates span N+1
-        // cell columns: start piece cell, then one body cell per
-        // plate. For an uneven N the clicked cell therefore sits at
-        // the middle plate. A drag extends the train out to the
-        // cursor.
-        const int plateCount = std::max(mPlatePaintPlateCount, 1);
-        colFrom = mPlateStrokeAnchorCell.x - 1;
-        colTo = mPlateStrokeAnchorCell.x - 1 + plateCount;
-        colFrom = std::min(colFrom, currentCell.x);
-        colTo = std::max(colTo, currentCell.x);
-    }
-    else if (mPerspectivePaint == PerspectivePaint::Wall)
-    {
-        // a wall spans the dragged columns (at least the clicked one);
-        // the clicked cell is the wall's TOP-LEFT cell: the top band
-        // hangs below it and the loopable front rows below the band
-        colFrom = std::min(mPlateStrokeAnchorCell.x, currentCell.x);
-        colTo = std::max(mPlateStrokeAnchorCell.x, currentCell.x);
     }
     else
     {
-        // a pillar is the narrowest closed quader of the same kit: its
-        // width comes from the slider (2 cells = side strip + front
-        // face), so it stays a perspective box
-        colTo = mPlateStrokeAnchorCell.x
-            + std::clamp(mPillarWidthCells, 2, 16) - 1;
+        const int draggedRows = currentCell.y - (topRow + k) + 1;
+        frontRows = std::clamp(
+            std::max({ 1, mWallPaintRows, draggedRows }), 1, 64);
+        if (mPerspectivePaint == PerspectivePaint::Wall)
+        {
+            // the wall spans the dragged columns (at least the clicked
+            // one); its loopable surface rows hang below the band and
+            // the drag height extends them
+            colFrom = std::min(mPlateStrokeAnchorCell.x, currentCell.x);
+            colTo = std::max(mPlateStrokeAnchorCell.x, currentCell.x);
+        }
+        else
+        {
+            // a pillar is a closed quader of the same construction: the
+            // width comes from the slider (1 cell = the narrowest
+            // column), the shaft rows from the slider / the drag
+            colTo = colFrom + std::clamp(mPillarWidthCells, 1, 16) - 1;
+        }
     }
     colFrom = std::max(colFrom, 0);
     colTo = std::max(colTo, colFrom);
-    // a plate is one front row (its thickness); walls and pillars
-    // repeat the seamless front rectangle below the top band
-    const int frontRows = mPerspectivePaint == PerspectivePaint::Plate
-        ? 1
-        : std::clamp(mWallPaintRows, 1, 32);
-    const int frontTileRow = mPerspectivePaint == PerspectivePaint::Plate
-        ? 0
-        : 1;
 
-    const auto topVariant = [&](int col, int row) -> int
-    {
-        // band row counted from the band bottom
-        const int r = (topRow + k - 1) - row;
-        const int startCol = visRight ? colTo : colFrom;
-        const int endCol = visRight ? colFrom : colTo;
-        if (col == startCol)
-        {
-            return baseCols ? PTG::topStartIndex(kit, r)
-                             : PTG::topStartMIndex(kit, r);
-        }
-        if (col == endCol)
-        {
-            return baseCols ? PTG::topEndIndex(kit, r)
-                            : PTG::topEndMIndex(kit, r);
-        }
-        return baseCols ? PTG::topFullIndex(kit, r)
-                        : PTG::topFullMIndex(kit, r);
-    };
-    const auto frontVariant = [&](int col) -> int
-    {
-        const int startCol = visRight ? colTo : colFrom;
-        const bool nearEnd = col == startCol;
-        if (mPerspectivePaint == PerspectivePaint::Plate)
-        {
-            if (nearEnd)
-            {
-                return baseCols ? PTG::frontStartIndex(kit)
-                                : PTG::frontStartMIndex(kit);
-            }
-            return PTG::frontFullIndex(kit);
-        }
-        // wall/pillar face: the near-end column carries the box side
-        // strip (it continues the top band's dark side), every other
-        // column the plain loopable front rectangle
-        if (not nearEnd) { return PTG::wallFrontFullIndex(kit); }
-        return baseCols ? PTG::wallFrontStartIndex(kit)
-                        : PTG::wallFrontStartMIndex(kit);
-    };
+    // the piece the stroke paints: the generator resolves which kit
+    // tile every covered cell is built from, so painting and the
+    // assembled previews can never drift apart
+    PTG::Assembly piece;
+    piece.colFrom = colFrom;
+    piece.colTo = colTo;
+    piece.topRow = topRow;
+    piece.frontRows = frontRows;
+    piece.rightLean = visRight;
+    piece.mirroredColumns = not baseCols;
+    // plates and pillars take their front face from kit row 0 (the
+    // light plate / pillar front), a wall from its own row 1 surface;
+    // they are BOXES, so they add the visible side face in the cell
+    // outside their near end (a wall is a flat background surface)
+    piece.wallFace = mPerspectivePaint == PerspectivePaint::Wall;
+    // all three are boxes: each paints its visible side face into the
+    // cell outside its near end (a wall's is a plain strip, a plate's /
+    // pillar's tapers at the top and bottom)
+    piece.sideFace = true;
 
     // place the band rows and the front rows; placeTileAt reads the
     // brush buffer, so route each cell through its own kit tile
@@ -3208,19 +3183,16 @@ Editor::paintPerspectiveStroke(const sf::Vector2i& currentCell)
     const int savedRow = mEditTileRow;
     const std::string savedTexture = mEditTextureId;
     mEditTextureId = tilesetId;
-    for (int col = colFrom; col <= colTo; ++col)
+    for (int col = std::max(piece.firstCol(), 0); col <= piece.lastCol();
+         ++col)
     {
-        for (int row = topRow; row < topRow + k; ++row)
+        for (int row = topRow; row <= piece.lastRow(k); ++row)
         {
-            mEditTileCol = topVariant(col, row);
-            mEditTileRow = 0;
+            const PTG::KitCell cell = PTG::assemblyCell(kit, piece, col, row);
+            if (cell.column < 0) { continue; }
+            mEditTileCol = cell.column;
+            mEditTileRow = cell.row;
             placeTileAt(tileCellCenterPx({ col, row }));
-        }
-        mEditTileCol = frontVariant(col);
-        mEditTileRow = frontTileRow;
-        for (int r = 0; r < frontRows; ++r)
-        {
-            placeTileAt(tileCellCenterPx({ col, topRow + k + r }));
         }
     }
     mEditTextureId = savedTexture;
@@ -3940,55 +3912,61 @@ Editor::drawPerspectiveKitPreviews(const std::string& tilesetId,
     const int tw = std::max(P.tileWidthPx, 1);
     const int th = std::max(P.tileHeightPx, 1);
     const int cols = static_cast<int>(size.x) / tw;
-    // perspective kit layout: 6k+3 columns - anything else is not a
+    // perspective kit layout: 6k+5 columns - anything else is not a
     // kit: render no previews
-    if (cols < 9 or (cols - 3) % 6 != 0) { return; }
-    const int k = (cols - 3) / 6;
-    // kit rows: 1 = plates only, 2 = plate row + wall/pillar row
+    if (cols < 11 or (cols - 5) % 6 != 0) { return; }
+    const int k = (cols - 5) / 6;
+    // kit rows: 1 = plates + pillars, 2 = also the wall surface row
     const int kitRows = std::max(1, static_cast<int>(size.y) / th);
     P.depthPx = k * th;
     P.wallTiles = kitRows > 1;
     const PTG::Geometry geom = PTG::computeGeometry(P);
     const bool wallRow = PTG::wallRowIndex(P) >= 0;
-    const int wallRowIdx = std::max(PTG::wallRowIndex(P), 0);
-    // descriptive name of one kit tile (kit row 0 = plates, row 1 =
-    // wall/pillar fronts; see the layout comment in PerspectiveTiles.h)
+    // descriptive name of one kit tile (kit row 0 = band + plate/pillar
+    // front, row 1 = wall surface; see PerspectiveTiles.h)
     const auto kitTileName = [&](int c, int r) -> std::string
     {
         if (r > 0)
         {
-            if (c == PTG::wallFrontStartIndex(P))
-            {
-                return std::string(
-                    "wall/pillar front: start (dark side strip, loops)");
-            }
             if (c == PTG::wallFrontFullIndex(P))
             {
-                return std::string("wall/pillar front: full (loops)");
-            }
-            if (c == PTG::wallFrontStartMIndex(P))
-            {
                 return std::string(
-                    "wall/pillar front: start mirrored (loops)");
+                    "wall face: full (loops; side face comes from row 1)");
             }
             return std::string("empty");
         }
-        static constexpr const char* kind[3] = { "start", "full", "end" };
+        static constexpr const char* kind[3] = {
+            "side face cell", "full", "far end (tapered)"
+        };
         if (c < 3 * k)
         {
             return fmt::format("top band row {} (from bottom): {}", c / 3,
                                kind[c % 3]);
         }
-        if (c == 3 * k) { return std::string("front: frontStart"); }
-        if (c == 3 * k + 1) { return std::string("front: frontFull"); }
-        if (c < 6 * k + 2)
+        if (c == 3 * k)
         {
-            const int m = c - (3 * k + 2);
+            return std::string("side face: bottom front row (triangle)");
+        }
+        if (c == 3 * k + 1)
+        {
+            return std::string("side face: front rows above it (strip)");
+        }
+        if (c == 3 * k + 2)
+        {
+            return std::string("plate/pillar front: full (loops)");
+        }
+        if (c < 6 * k + 3)
+        {
+            const int m = c - (3 * k + 3);
             return fmt::format(
                 "mirrored top band row {} (from bottom): {}", m / 3,
                 kind[m % 3]);
         }
-        return std::string("front: frontStartM");
+        if (c == 6 * k + 3)
+        {
+            return std::string("side face: bottom front row mirrored");
+        }
+        return std::string("side face: front rows mirrored");
     };
     sf::Sprite sprite(*texture);
     ImDrawList* drawList = ImGui::GetWindowDrawList();
@@ -4060,56 +4038,31 @@ Editor::drawPerspectiveKitPreviews(const std::string& tilesetId,
     {
         ImGui::Spacing();
         ImGui::TextDisabled("%s - hover a cell:", label);
+        // exactly the piece the paint mode would place: same assembly,
+        // same kit cells (PTG::assemblyCell resolves them), including
+        // the side-face column outside the piece
+        PTG::Assembly piece;
+        piece.colFrom = 1;
+        piece.colTo = std::max(widthCells, 1);
+        piece.topRow = 0;
+        piece.frontRows = frontRowsV;
+        piece.rightLean = visRight;
+        piece.mirroredColumns = not baseCols;
+        piece.wallFace = wallFace;
+        piece.sideFace = true;
+        const int firstCol = std::max(piece.firstCol(), 0);
+        const int lastCol = piece.lastCol();
         const float cellScale = std::min(
-            360.f / static_cast<float>(widthCells * tw),
+            360.f / static_cast<float>((lastCol - firstCol + 1) * tw),
             160.f / static_cast<float>((k + frontRowsV) * th));
         const ImVec2 cellSize{ tw * cellScale, th * cellScale };
-        const int startCol = visRight ? widthCells - 1 : 0;
-        const int endCol = visRight ? 0 : widthCells - 1;
-        for (int row = 0; row <= k - 1 + frontRowsV; ++row)
+        for (int row = 0; row <= piece.lastRow(k); ++row)
         {
-            for (int col = 0; col < widthCells; ++col)
+            for (int col = firstCol; col <= lastCol; ++col)
             {
-                int kitCol = 0;
-                int kitRow = 0;
-                if (row < k)
-                {
-                    // band row counted from the band bottom
-                    const int r = (k - 1) - row;
-                    if (col == startCol)
-                    {
-                        kitCol = baseCols ? PTG::topStartIndex(P, r)
-                                          : PTG::topStartMIndex(P, r);
-                    }
-                    else if (col == endCol)
-                    {
-                        kitCol = baseCols ? PTG::topEndIndex(P, r)
-                                          : PTG::topEndMIndex(P, r);
-                    }
-                    else
-                    {
-                        kitCol = baseCols ? PTG::topFullIndex(P, r)
-                                          : PTG::topFullMIndex(P, r);
-                    }
-                }
-                else if (not wallFace)
-                {
-                    kitCol = col == startCol
-                        ? (baseCols ? PTG::frontStartIndex(P)
-                                    : PTG::frontStartMIndex(P))
-                        : PTG::frontFullIndex(P);
-                }
-                else
-                {
-                    // wall/pillar face: the near-end column carries the
-                    // box side strip, every other column the plain
-                    // loopable front rectangle
-                    kitRow = wallRowIdx;
-                    kitCol = col == startCol
-                        ? (baseCols ? PTG::wallFrontStartIndex(P)
-                                    : PTG::wallFrontStartMIndex(P))
-                        : PTG::wallFrontFullIndex(P);
-                }
+                const PTG::KitCell cell = PTG::assemblyCell(P, piece, col, row);
+                const int kitCol = std::max(cell.column, 0);
+                const int kitRow = std::max(cell.row, 0);
                 sprite.setTextureRect(
                     sf::IntRect({ kitCol * tw, kitRow * th }, { tw, th }));
                 ImGui::Image(sprite, cellSize);
@@ -4130,17 +4083,20 @@ Editor::drawPerspectiveKitPreviews(const std::string& tilesetId,
                     ImGui::SetTooltip("%s cell (%d, %d): %s", label, col, row,
                                       kitTileName(kitCol, kitRow).c_str());
                 }
-                if (col < widthCells - 1) { ImGui::SameLine(); }
+                if (col < lastCol) { ImGui::SameLine(); }
             }
         }
     };
 
-    drawAssembly("assembled plate train (3 plates)", 4, 1, false);
+    drawAssembly("assembled plate (4 cells + side face, 1 front row)", 4, 1,
+                 false);
     if (wallRow)
     {
-        drawAssembly("assembled wall (2 front rows)", 3, 2, true);
-        drawAssembly("assembled pillar (2 cells)", 2, 3, true);
+        drawAssembly("assembled wall (3 cells + side face, 2 surface rows)",
+                     3, 2, true);
     }
+    drawAssembly("assembled pillar (2 cells + side face, 3 shaft rows)", 2, 3,
+                 false);
 }
 
 void
@@ -4155,11 +4111,16 @@ Editor::drawPerspectiveTilesWindow()
     }
     ImGui::TextWrapped(
         "Perspective kit: plates, walls and pillars come from ONE "
-        "tileset, so they always share the same angle and depth. A "
-        "plate is its light top band (the depth) plus one front row "
-        "(the thickness); walls and pillars reuse the plate top band "
-        "and stack loopable 2D front rectangles below it (PoP style) "
-        "from the kit's second row. Written to "
+        "tileset, so they always share the same angle, depth and grid. "
+        "Every piece is its light top band (the depth, k rows) plus "
+        "cell-filling front rectangles below it (the thickness), so "
+        "pieces ABUT: a floor lies in front of a wall, a pillar stands "
+        "on a floor. Plates and pillars are BOXES, so they paint their "
+        "visible dark side face into the cell just outside their near "
+        "end (the perspective needs that room) while their own cells "
+        "stay on the grid. Plates and pillars use the light front "
+        "face, walls the darker wall colour, so walls read as the "
+        "background surface (PoP style). Written to "
         "assets/scenes/tilesets/ - paint it with the tile tools.");
 
     bool changed = false;
@@ -4214,17 +4175,21 @@ Editor::drawPerspectiveTilesWindow()
         return true;
     };
     changed |= colorEdit("Top (light)", mPerspectiveParams.topColor);
-    changed |= colorEdit("Front", mPerspectiveParams.frontColor);
-    changed |= colorEdit("Side (dark)", mPerspectiveParams.sideColor);
+    changed |= colorEdit("Front (plate/pillar)", mPerspectiveParams.frontColor);
+    changed |= colorEdit("Wall surface (background)", mPerspectiveParams.wallColor);
+    changed |= colorEdit("Side (dark edges)", mPerspectiveParams.sideColor);
 
-    if (ImGui::Checkbox("Wall + pillar tiles (kit row 2)",
+    if (ImGui::Checkbox("Wall surface tiles (kit row 2)",
                        &mPerspectiveParams.wallTiles))
     {
         changed = true;
     }
     ImGui::TextDisabled(
-        "walls and pillars reuse this angle + depth; their 2D front\n"
-        "rectangles loop, so a wall face of any height stacks them");
+        "plates, walls and pillars share this angle + depth and fill\n"
+        "whole cells, so they abut; every piece adds its side face in\n"
+        "the cell outside its near end (dark wedge on the band row, a\n"
+        "strip between, a dark triangle on the bottom row); the front\n"
+        "rectangles loop, so a face of any height is one tile stack");
 
     if (ImGui::Checkbox("Auto-generate on change", &mPerspectiveAutoGenerate))
     {
@@ -4250,8 +4215,9 @@ Editor::drawPerspectiveTilesWindow()
     ImGui::Separator();
     ImGui::TextDisabled("Perspective paint: a CLICK paints a whole");
     ImGui::TextDisabled("plate, wall or pillar from this ONE kit, so");
-    ImGui::TextDisabled("they always match in angle and depth; a DRAG");
-    ImGui::TextDisabled("extends the train / the wall width.");
+    ImGui::TextDisabled("they always match in angle, depth and grid;");
+    ImGui::TextDisabled("a DRAG extends the width, and for walls and");
+    ImGui::TextDisabled("pillars also the height of the face.");
     const bool plateAvailable
         = mWorld != nullptr
         and mWorld->getTextureRegistry().tileset(
@@ -4327,18 +4293,19 @@ Editor::drawPerspectiveTilesWindow()
         // small start piece + the body); N plates span N+1 cell
         // columns as one continuous train starting one cell left of
         // the click
-        ImGui::SliderInt("Plates", &mPlatePaintPlateCount, 1, 16, "%d");
+        ImGui::SliderInt("Plate width cells", &mPlatePaintWidthCells, 1, 16,
+                         "%d");
         break;
     case PerspectivePaint::Wall:
-        // front rows below the top band: the wall face is a stack of
-        // the same loopable 2D front rectangle per column
+        // surface rows below the top band: the wall face is a stack of
+        // the same loopable 2D wall rectangle per column
         ImGui::SliderInt("Wall height rows", &mWallPaintRows, 1, 32, "%d");
         break;
     case PerspectivePaint::Pillar:
         ImGui::SliderInt("Pillar height rows", &mWallPaintRows, 1, 32,
                          "%d");
         ImGui::SetNextItemWidth(120.f);
-        ImGui::SliderInt("Pillar width cells", &mPillarWidthCells, 2, 16,
+        ImGui::SliderInt("Pillar width cells", &mPillarWidthCells, 1, 16,
                          "%d");
         break;
     }

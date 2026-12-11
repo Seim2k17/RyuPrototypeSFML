@@ -130,7 +130,7 @@ PerspectiveTileGenerator::computeGeometry(const Params& params)
 int
 PerspectiveTileGenerator::kitColumnCount(const Params& params)
 {
-    return 6 * computeGeometry(params).topRows + 3;
+    return 6 * computeGeometry(params).topRows + 5;
 }
 
 int
@@ -146,8 +146,8 @@ PerspectiveTileGenerator::wallRowIndex(const Params& params)
 }
 
 int
-PerspectiveTileGenerator::topStartIndex(const Params& params,
-                                        int rowFromBottom)
+PerspectiveTileGenerator::topSideIndex(const Params& params,
+                                      int rowFromBottom)
 {
     return 3 * rowFromBottom;
 }
@@ -167,71 +167,148 @@ PerspectiveTileGenerator::topEndIndex(const Params& params,
 }
 
 int
-PerspectiveTileGenerator::frontStartIndex(const Params& params)
+PerspectiveTileGenerator::frontSideBottomIndex(const Params& params)
 {
     return 3 * computeGeometry(params).topRows;
 }
 
 int
-PerspectiveTileGenerator::frontFullIndex(const Params& params)
+PerspectiveTileGenerator::frontSideFullIndex(const Params& params)
 {
     return 3 * computeGeometry(params).topRows + 1;
 }
 
 int
-PerspectiveTileGenerator::topStartMIndex(const Params& params,
-                                         int rowFromBottom)
+PerspectiveTileGenerator::frontFullIndex(const Params& params)
 {
-    return 3 * computeGeometry(params).topRows + 2 + 3 * rowFromBottom;
+    return 3 * computeGeometry(params).topRows + 2;
+}
+
+int
+PerspectiveTileGenerator::topSideMIndex(const Params& params,
+                                       int rowFromBottom)
+{
+    return 3 * computeGeometry(params).topRows + 3 + 3 * rowFromBottom;
 }
 
 int
 PerspectiveTileGenerator::topFullMIndex(const Params& params,
                                         int rowFromBottom)
 {
-    return topStartMIndex(params, rowFromBottom) + 1;
+    return topSideMIndex(params, rowFromBottom) + 1;
 }
 
 int
 PerspectiveTileGenerator::topEndMIndex(const Params& params,
-                                        int rowFromBottom)
+                                       int rowFromBottom)
 {
-    return topStartMIndex(params, rowFromBottom) + 2;
+    return topSideMIndex(params, rowFromBottom) + 2;
 }
 
 int
-PerspectiveTileGenerator::frontStartMIndex(const Params& params)
+PerspectiveTileGenerator::frontSideBottomMIndex(const Params& params)
 {
-    return 6 * computeGeometry(params).topRows + 2;
+    return 6 * computeGeometry(params).topRows + 3;
 }
-
-// ---- wall/pillar front tiles (kit row 1, same columns as the plate
-// front tiles of row 0) ---------------------------------------------------
 
 int
-PerspectiveTileGenerator::wallFrontStartIndex(const Params& params)
+PerspectiveTileGenerator::frontSideFullMIndex(const Params& params)
 {
-    return 3 * computeGeometry(params).topRows;
+    return 6 * computeGeometry(params).topRows + 4;
 }
+
+// ---- wall surface tiles (kit row 1) --------------------------------------
 
 int
 PerspectiveTileGenerator::wallFrontFullIndex(const Params& params)
 {
-    return 3 * computeGeometry(params).topRows + 1;
-}
-
-int
-PerspectiveTileGenerator::wallFrontStartMIndex(const Params& params)
-{
-    return 6 * computeGeometry(params).topRows + 2;
+    return 3 * computeGeometry(params).topRows + 2;
 }
 
 bool
-PerspectiveTileGenerator::isWallFrontColumn(const Params& params, int variant)
+PerspectiveTileGenerator::isWallFaceColumn(const Params& params, int variant)
 {
-    return variant == wallFrontStartIndex(params)
-        or variant == wallFrontFullIndex(params)
-        or variant == wallFrontStartMIndex(params);
+    return variant == wallFrontFullIndex(params);
+}
+
+// ---- piece assembly: which kit tile every structure cell uses ----------
+
+PerspectiveTileGenerator::KitCell
+PerspectiveTileGenerator::assemblyCell(const Params& params,
+                                      const Assembly& assembly, int col,
+                                      int row)
+{
+    const Geometry g = computeGeometry(params);
+    const int k = g.topRows;
+    const int frontTop = assembly.topRow + k;
+    const int frontBottom = assembly.frontBottom(k);
+    if (row < assembly.topRow or row > frontBottom) { return {}; }
+    // the piece's near end is the one its side face is cut off on, its
+    // far end the one the receding diagonal eats into; a one cell wide
+    // piece is both at once (band: the tapered far-end tile, front: the
+    // plain cell-filling front)
+    const int startCol = assembly.rightLean ? assembly.colTo
+                                           : assembly.colFrom;
+    const int endCol = assembly.rightLean ? assembly.colFrom
+                                         : assembly.colTo;
+    const bool single = assembly.colFrom == assembly.colTo;
+    const bool farEnd = single or col == endCol;
+    const bool mirrored = assembly.mirroredColumns;
+
+    // the piece's visible side face lives in the cell OUTSIDE its near
+    // end (the perspective gives it room there and nowhere else): the
+    // band rows carry the dark side strip of that band row, the front
+    // rows the front face's side, its bottom row the cut triangle
+    const int sideCol = assembly.rightLean ? assembly.colTo + 1
+                                           : assembly.colFrom - 1;
+    if (assembly.sideFace and col == sideCol)
+    {
+        // the side cell is the same for plates, pillars and walls: the
+        // band row gets the wedge (dark left part + the top surface
+        // overhang to its right), the bottom front row the dark
+        // triangle (its far side filled) and the rows between the
+        // vertical strip
+        if (row < frontTop)
+        {
+            const int r = (frontTop - 1) - row;
+            return { mirrored ? topSideMIndex(params, r)
+                              : topSideIndex(params, r), 0 };
+        }
+        if (row == frontBottom)
+        {
+            return { mirrored ? frontSideBottomMIndex(params)
+                              : frontSideBottomIndex(params), 0 };
+        }
+        return { mirrored ? frontSideFullMIndex(params)
+                          : frontSideFullIndex(params), 0 };
+    }
+
+    if (col < assembly.colFrom or col > assembly.colTo) { return {}; }
+
+    if (row < frontTop)
+    {
+        // top band row counted from the band bottom
+        const int r = (frontTop - 1) - row;
+        if (farEnd)
+        {
+            return { mirrored ? topEndMIndex(params, r)
+                              : topEndIndex(params, r), 0 };
+        }
+        return { mirrored ? topFullMIndex(params, r)
+                          : topFullIndex(params, r), 0 };
+    }
+
+    // front face: a wall from the wall surface row, a plate or a pillar
+    // shaft from the plate front of row 0
+    if (assembly.wallFace)
+    {
+        // a wall is built like a pillar: its own cells are the plain
+        // wall face, the visible side face sits in the cell outside the
+        // near end (band row -> side-top strip, front rows -> side-full
+        // strip, both the same width)
+        return { wallFrontFullIndex(params), wallRowIndex(params) };
+    }
+    return { frontFullIndex(params), 0 };
 }
 
 void
@@ -250,45 +327,60 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     const bool flip = g.shear < 0;
     const bool flat = s == 0;
 
-    // kit layout: cols 0..3k-1 = top tiles of band row r (from the
-    // band bottom, r = variant/3), 3k/3k+1 = FrontStart/FrontFull,
-    // 3k+2..6k+1 = mirrored top tiles, 6k+2 = FrontStartM
+    // kit layout: cols 0..3k-1 = band row r tiles (from the band
+    // bottom, r = variant/3), 3k/3k+1/3k+2 = side-bottom/side-full/
+    // front-full, 3k+3..6k+2 = mirrored band row tiles, 6k+3/6k+4 =
+    // FrontSideBottomM/FrontSideFullM
     const int colBase = 3 * k;
+    const int mirrorBase = colBase + 3;
     bool mirror = false;
     int base = variant;
-    if (variant == frontStartMIndex(params))
-    {
-        base = colBase; // FrontStart, mirrored below
-        mirror = true;
-    }
-    else if (variant >= colBase + 2)
+    if (variant >= mirrorBase)
     {
         mirror = true;
-        base = variant - (colBase + 2);
+        base = variant - mirrorBase;
+        // the mirrored front side tiles follow the mirrored band rows
+        if (base >= 3 * k) { base = colBase + (base - 3 * k); }
     }
     mirror = (mirror != flip);
 
     // maps a point to the (possibly mirrored) tile; the box's
-    // perspective diagonals rise at the angle with slope s/h
+    // perspective diagonals rise at the angle with slope s/h. The
+    // mirror is about the tile's CENTRE PIXEL (w-1-x, since x is a pixel
+    // index), so a mirrored tile is the exact mirror image of its base -
+    // mirroring about w instead leaves the mirrored tiles one pixel off
     const auto diag = [&](float x, float y)
     {
-        return sf::Vector2f{ mirror ? fx(w - x) : x, y };
+        return sf::Vector2f{ mirror ? fx(w - 1) - x : x, y };
     };
 
-    if (base >= colBase)
+    if (base == colBase or base == colBase + 1)
     {
-        // front band tiles
-        if (base == colBase and not flat)
+        // SIDE face of the piece's front rows: sits in the cell left of
+        // the piece (the box's visible side needs its own cell because
+        // of the perspective). The bottom row is cut by the box's
+        // bottom edge (a triangle), the rows above are the vertical
+        // strip the side face projects to
+        if (flat) { return; }
+        if (base == colBase)
         {
-            // near end of the front band: dark side face right of
-            // the end diagonal, transparent left of it
             fillPoly(tile, { diag(fx(w - s), 0.f), diag(fx(w), 0.f),
                              diag(fx(w), fx(h)) }, params.sideColor);
         }
-        else
+        else if (mirror)
         {
-            fillRect(tile, 0, 0, w - 1, h - 1, params.frontColor);
+            fillRect(tile, 0, 0, s - 1, h - 1, params.sideColor);
         }
+        else { fillRect(tile, w - s, 0, w - 1, h - 1, params.sideColor); }
+        return;
+    }
+
+    if (base >= colBase)
+    {
+        // front face of a plate or a pillar shaft: a plain rectangle
+        // filling the whole cell, so front faces of plates, pillars
+        // and (in kit row 1) walls abut seamlessly on the grid
+        fillRect(tile, 0, 0, w - 1, h - 1, params.frontColor);
         return;
     }
 
@@ -301,7 +393,8 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
 
     // top band tiles: band row r counted from the band bottom; the
     // end/seam diagonals of row r run from (d,0) down to (d+s,h),
-    // the plate silhouette is the vertical at sil = w - k*s
+    // so the receding top surface of the cell is cut at the FAR end
+    // (the background shows through above the diagonal)
     const int r = base / 3;
     const int kind = base % 3;
     const int d = w - (r + 1) * s; // diagonal x at the row's top edge
@@ -313,12 +406,12 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
     switch (kind)
     {
     case 0:
-        // near end: the side face is a diagonal STRIP of width s per
-        // band row (sliding right by s each row - the shear affects
-        // every cell), capped by the apex triangle at the rearmost
-        // row (vertical silhouette at w-k*s). The strip is bounded
-        // right by the end diagonal, left by the box's bottom-left
-        // edge; light top right of the diagonal.
+        // SIDE face cell of band row r: only the strip next to the piece
+        // is filled, and that strip is split by the perspective diagonal
+        // into the box's dark side (on the piece's side) and the part of
+        // the light top surface that overhangs the box's near edge (on
+        // the far side). Left of the strip is background - the cell is
+        // NOT filled out, it is filled the same way the top band is
         {
             const int a0 = std::min(k, r + 2) * s;
             const int b0 = std::min(k, r + 1) * s;
@@ -339,8 +432,8 @@ PerspectiveTileGenerator::renderTile(sf::Image& tile, const Params& params,
         fillPoly(tile, seam, params.sideColor);
         break;
     case 2:
-        // far end: light left of the end diagonal, dark sliver,
-        // transparent beyond
+        // far end: light left of the end diagonal, dark chamfer,
+        // transparent beyond (the background wall shows through)
         fillPoly(tile, { diag(0.f, 0.f), diag(fx(d), 0.f),
                          diag(fx(d + s), fx(h)), diag(0.f, fx(h)) },
                  params.topColor);
@@ -356,33 +449,12 @@ PerspectiveTileGenerator::renderWallTile(sf::Image& tile,
                                          const Params& params, int variant)
 {
     const Geometry g = computeGeometry(params);
-    if (g.rows < 2 or not isWallFrontColumn(params, variant)) { return; }
-    const int w = g.width;
-    const int h = g.height;
-    const int s = std::min(std::abs(g.shear), w - 1);
-    // the near-end side strip sits on the right of the base tile (the
-    // side face is seen LEFT of the front face); the mirrored variant
-    // and an angle > 90 deg flip it to the other edge. The strip has
-    // the same width as the top band's dark side, so the wall face
-    // continues the plate's side face seamlessly
-    const bool mirror = (variant == wallFrontStartMIndex(params))
-        != (g.shear < 0);
-
-    // 2D rectangle front face: the FULL rect is loopable in both
-    // directions - a wall face of any height is a stack of the same
-    // tile, and any number of wall faces tile horizontally
-    if (variant == wallFrontFullIndex(params) or s <= 0)
-    {
-        fillRect(tile, 0, 0, w - 1, h - 1, params.frontColor);
-        return;
-    }
-    // near-end cap: the box side strip plus the background left of
-    // the visible face - it lines up with the dark side of the top
-    // band's bottom edge, so the side face runs on unbroken into the
-    // wall face below (mirrored: on the other edge, for the other
-    // shear direction)
-    if (mirror) { fillRect(tile, 0, 0, s - 1, h - 1, params.sideColor); }
-    else { fillRect(tile, w - s, 0, w - 1, h - 1, params.sideColor); }
+    if (g.rows < 2 or not isWallFaceColumn(params, variant)) { return; }
+    // a wall's own cells: plain cell-filling wall face, loopable in both
+    // directions, so a wall of any width and height abuts plates and
+    // pillars on the grid. Its SIDE face is the shared row 0 side cell,
+    // so nothing about the box has to be repeated here
+    fillRect(tile, 0, 0, g.width - 1, g.height - 1, params.wallColor);
 }
 
 sf::Image
@@ -441,15 +513,19 @@ PerspectiveTileGenerator::generate(const Params& params,
         = nlohmann::json{ { "collision", "none" } };
     if (params.thinWalkCollision)
     {
-        // solid strip at the very top of every top-band tile: the
-        // character walks on the plate's top edge, everything below
-        // (top band depth + front band) is intangible decoration
+        // solid strip on the band row ADJACENT to the front face: the
+        // character walks on the plate's front edge; everything below
+        // (the front face) and above (the deeper band rows = the
+        // receding top surface) is intangible decoration
         const int stripH = std::max(1, (g.height + 3) / 4);
+        // band row 0 are the cols 0..2 of the kit plus their mirrored
+        // twins at 3k+3..3k+5; the front and side tiles are decoration
+        const int bandRow0M = 3 * g.topRows + 3;
         for (int col = 0; col < kitCols; ++col)
         {
-            const bool frontTile = col == 3 * g.topRows
-                or col == 3 * g.topRows + 1 or col == kitCols - 1;
-            tiles[fmt::format("{},0", col)] = frontTile
+            const bool walkBand = col < 3
+                or (col >= bandRow0M and col < bandRow0M + 3);
+            tiles[fmt::format("{},0", col)] = not walkBand
                 ? noCollision
                 : nlohmann::json{ { "collision", "rect" },
                                   { "rect", nlohmann::json::array(
@@ -458,13 +534,13 @@ PerspectiveTileGenerator::generate(const Params& params,
     }
     if (g.rows > 1)
     {
-        // wall/pillar row: the three front rectangles are solid walls
-        // (full-cell collision), every other cell of this row is
-        // transparent and must not collide at all
+        // wall row: the plain wall face is solid (full-cell collision);
+        // every other cell of this row is transparent and must not
+        // collide at all
         for (int col = 0; col < kitCols; ++col)
         {
             tiles[fmt::format("{},{}", col, 1)]
-                = isWallFrontColumn(params, col)
+                = isWallFaceColumn(params, col)
                 ? nlohmann::json{ { "collision", "rect" },
                                   { "rect", nlohmann::json::array(
                                       { 0, 0, g.width, g.height }) } }
@@ -498,7 +574,7 @@ PerspectiveTileGenerator::generate(const Params& params,
                params.tilesetId, kitColumnCount(params), g.rows,
                params.tileWidthPx, params.tileHeightPx, g.depth, g.topRows,
                params.angleDeg,
-               g.rows > 1 ? ", incl. wall + pillar front row" : "");
+               g.rows > 1 ? ", incl. wall surface row" : "");
     return true;
 }
 
@@ -519,12 +595,16 @@ PerspectiveTileGenerator::bakedTilesetId(const Params& params)
         std::memcpy(&bits, &f, sizeof(bits));
         mix(bits);
     };
+    // kit layout version: bump when the COLUMN LAYOUT changes, so a
+    // baked copy from an older layout is never reused under the same id
+    mix(7u);
     mix(static_cast<std::uint32_t>(params.tileWidthPx));
     mix(static_cast<std::uint32_t>(params.tileHeightPx));
     mix(static_cast<std::uint32_t>(params.depthPx));
     mixf(params.angleDeg);
     mix(params.topColor.toInteger());
     mix(params.frontColor.toInteger());
+    mix(params.wallColor.toInteger());
     mix(params.sideColor.toInteger());
     mix(params.thinWalkCollision ? 1u : 0u);
     mix(params.wallTiles ? 1u : 0u);
