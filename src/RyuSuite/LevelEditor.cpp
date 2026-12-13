@@ -2698,66 +2698,12 @@ Editor::tileCellOccupied(const sf::Vector2f& centerPx) const
     return false;
 }
 
-sf::Vector2i
-Editor::plateGridCellSize() const
-{
-    if (mWorld == nullptr) { return {}; }
-    auto& registry = mWorld->getTextureRegistry();
-    // current parameters decide the shear (a foreign brush kit's
-    // angle is not stored anywhere else)
-    using PTG = RyuSuite::PerspectiveTileGenerator;
-    const PTG::Geometry geom = PTG::computeGeometry(mPerspectiveParams);
-    int th = std::max(geom.height, 1);
-    int k = std::max(geom.topRows, 1);
-    const int s = std::abs(geom.shear);
-    // a perspective KIT picked as the brush wins (same resolution as
-    // plate painting itself): its own layout dictates the cell height
-    // and band rows
-    if (not mEditTextureId.empty())
-    {
-        const auto* info = registry.tileset(mEditTextureId);
-        const auto* texture = registry.texture(mEditTextureId);
-        if (info != nullptr and texture != nullptr
-            and info->tileWidth > 0 and info->tileHeight > 0)
-        {
-            const int cols = static_cast<int>(texture->getSize().x)
-                / info->tileWidth;
-            // perspective kit layout: 6k+3 columns
-            if (cols >= 9 and (cols - 3) % 6 == 0)
-            {
-                th = info->tileHeight;
-                k = std::max((cols - 3) / 6, 1);
-            }
-        }
-    }
-    // rectangular-triangle analogy: the plate's sheared top edge is
-    // the hypotenuse of a right triangle with the legs
-    //   horizontal: the total shear run  = k * |shear|
-    //   vertical:   the plate DEPTH      = k * cellHeight
-    // the grid cell is that triangle's bounding rectangle DOUBLED,
-    // so the whole perspective plate fits into one rectangle cell
-    if (s <= 0)
-    {
-        // flat facade (90 deg): no shear, the doubled-depth rectangle
-        // over the plate's plain 2-cell width
-        const int tw = std::max(geom.width, 1);
-        return { 2 * tw, 2 * k * th };
-    }
-    return { 2 * k * s, 2 * k * th };
-}
-
 sf::Vector2f
 Editor::gridOverlayCellSize() const
 {
-    if (mPlatePaintActive)
-    {
-        const sf::Vector2i plate = plateGridCellSize();
-        if (plate.x > 0 and plate.y > 0)
-        {
-            return { static_cast<float>(plate.x),
-                     static_cast<float>(plate.y) };
-        }
-    }
+    // the overlay previews the grid the paint strokes snap to: the
+    // brush tile size (syncTileGridToBrush keeps mGridCell* in sync,
+    // also for perspective plate painting)
     return { static_cast<float>(std::max(mGridCellWidth, 4)),
              static_cast<float>(std::max(mGridCellHeight, 4)) };
 }

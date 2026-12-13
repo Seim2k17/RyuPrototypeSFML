@@ -499,14 +499,9 @@ class Editor
     bool tileCellOccupied(const sf::Vector2f& centerPx) const;
     /// syncs the grid overlay cell size to the current brush tile + shows it
     void syncTileGridToBrush();
-    /// whole-plate cell size for the grid preview while plate paint is
-    /// active: the doubled bounding rectangle of the sheared top edge's
-    /// right triangle (legs: total shear run k*|shear| and plate depth
-    /// k*cellHeight), so a whole perspective plate fits into one cell
-    sf::Vector2i plateGridCellSize() const;
-    /// the cell size the grid OVERLAY shows: the plate size while plate
-    /// paint is active, the configured grid cell size otherwise (the
-    /// painting logic always snaps to mGridCell*)
+    /// the cell size the grid OVERLAY shows: always the painting grid
+    /// the strokes snap to (mGridCell*, kept in sync with the brush
+    /// tile by syncTileGridToBrush, also in perspective paint mode)
     sf::Vector2f gridOverlayCellSize() const;
     /// begins a paint/erase stroke (left/right button resp.)
     void beginTileStroke(bool erase, const sf::Vector2f& posPx);
