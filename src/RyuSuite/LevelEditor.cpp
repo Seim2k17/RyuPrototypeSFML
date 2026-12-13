@@ -3269,22 +3269,14 @@ Editor::drawReferenceImageWindow()
         ImVec2(kCanvasWidth * dockZoom() + 480.f, 0.f),
         ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(480.f, 320.f), ImGuiCond_FirstUseEver);
-    // ImGui moves windows by dragging anywhere on them by default, which
-    // would move the window along with the image while panning; while the
-    // mouse is over the image itself, the window is pinned (moving works
-    // via the title bar and everywhere else on the window as before)
-    ImGuiWindowFlags referenceWindowFlags = ImGuiWindowFlags_None;
-    const ImVec2 mouse = ImGui::GetIO().MousePos;
-    const bool mouseOverImage = mouse.x >= mReferenceImageRectMin.x
-        && mouse.x <= mReferenceImageRectMax.x
-        && mouse.y >= mReferenceImageRectMin.y
-        && mouse.y <= mReferenceImageRectMax.y;
-    if (mouseOverImage || mReferencePanning)
-    {
-        referenceWindowFlags |= ImGuiWindowFlags_NoMove;
-    }
+    // ImGui moves windows by dragging anywhere on them by default; the
+    // invisible button laid over the image (below) gives the image an
+    // item id, and ImGui never starts a window-move from a click on an
+    // item - so drags on the image pan (or measure) the image without
+    // dragging the panel along, while the panel itself stays movable
+    // at all times, including right after a finished image drag
     if (ImGui::Begin("Reference Image", &mShowReferenceImage,
-                     referenceWindowFlags))
+                     ImGuiWindowFlags_None))
     {
         if (ImGui::Button("Load image..."))
         {
@@ -3453,6 +3445,21 @@ Editor::drawReferenceImageWindow()
                        static_cast<float>(sizePx.y) * mReferenceZoom),
                 tint);
 
+            // an invisible button covering the image's rect grabs the
+            // mouse on the image itself: left-drag pans (or rules, or
+            // alt-drags the grid) instead of moving the window; all
+            // mouse buttons are captured so no drag over the image can
+            // ever move the panel - the panel is moved by dragging its
+            // title bar or any other part of the window
+            const ImVec2 imageMin = ImGui::GetItemRectMin();
+            const ImVec2 imageMax = ImGui::GetItemRectMax();
+            ImGui::SetCursorScreenPos(imageMin);
+            ImGui::InvisibleButton("##referenceImage",
+                ImVec2(imageMax.x - imageMin.x, imageMax.y - imageMin.y),
+                ImGuiButtonFlags_MouseButtonLeft
+                    | ImGuiButtonFlags_MouseButtonMiddle
+                    | ImGuiButtonFlags_MouseButtonRight);
+
             // the grid is drawn straight into the image item's rect, so it
             // zooms and pans together with the image
             if (mReferenceGridEnabled)
@@ -3613,9 +3620,6 @@ Editor::drawReferenceImageWindow()
                     mReferencePanning = false;
                 }
             }
-            // the image item's screen rect drives the next frame's NoMove
-            mReferenceImageRectMin = ImGui::GetItemRectMin();
-            mReferenceImageRectMax = ImGui::GetItemRectMax();
         }
         ImGui::EndChild();
     }
