@@ -455,8 +455,17 @@ class Editor
     /// new texture: the members' sprites are rendered into a new png
     /// (assets/scenes/objects/), the members are deleted and replaced by
     /// a single collision-free object; a reuse json is written to
-    /// assets/objects/ so the baked object can be loaded again
-    void bakeSelectionToObject();
+    /// assets/objects/ so the baked object can be loaded again. \p name
+    /// becomes the object name AND the png/json file name (empty = the
+    /// default name, see defaultBakeName); a name dialog asks for it
+    /// (see drawBakeNameWindow)
+    void bakeSelectionToObject(const std::string& name = "");
+    /// pre-filled name suggestion for the bake dialog: the primary
+    /// selected group's display name, else "baked" (sanitized)
+    std::string defaultBakeName() const;
+    /// small modal window asking for the baked object's name (Enter/OK
+    /// starts the bake, ESC/Cancel aborts); opened by every bake action
+    void drawBakeNameWindow();
     /// loads a baked-object json (see bakeSelectionToObject) back into
     /// the level as a new collision-free object
     void loadBakedObject(const std::string& jsonPath);
@@ -679,6 +688,10 @@ class Editor
 
     // rename window (double-click on an object list row)
     char mRenameBuffer[64];
+    // bake-name window: asks for the name of the object about to be
+    // baked (object name + png/json file name)
+    bool mShowBakeNameWindow{ false };
+    char mBakeNameBuffer[64];
     int mRenameIndex;
     bool mRenameActive;
 

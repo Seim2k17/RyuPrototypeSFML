@@ -59,6 +59,21 @@ constexpr float kMinPanelMarginY = 260.f;
 constexpr int kNumEntityTypes = 2;
 const char *kEntityTypeNames[kNumEntityTypes] = { "None", "Climbable" };
 
+/// bakes a name that may contain arbitrary characters into a safe
+/// texture/file id: lower-case letters/digits stay, everything else
+/// becomes '_'; empty result falls back to "baked"
+std::string sanitizeBakedName(const std::string& name)
+{
+    std::string sanitized;
+    for (const char c : name)
+    {
+        sanitized += std::isalnum(static_cast<unsigned char>(c))
+            ? static_cast<char>(std::tolower(static_cast<unsigned char>(c)))
+            : '_';
+    }
+    return sanitized.empty() ? std::string("baked") : sanitized;
+}
+
 /// resize handles: 4 corners + 4 edge midpoints; masks apply per axis
 struct ResizeHandle
 {
@@ -610,8 +625,26 @@ Editor::removeCollidersOfSelection()
                removed);
 }
 
+std::string
+Editor::defaultBakeName() const
+{
+    // the primary selected group's display name seeds the bake dialog,
+    // "baked" for row selections
+    if (not mSelectedGroupId.empty())
+    {
+        for (const auto& [gid, gname] : mObjectGroups)
+        {
+            if (gid == mSelectedGroupId)
+            {
+                return sanitizeBakedName(gname);
+            }
+        }
+    }
+    return "baked";
+}
+
 void
-Editor::bakeSelectionToObject()
+Editor::bakeSelectionToObject(const std::string& name)
 {
     if (mWorld == nullptr) { return; }
     const std::vector<int> indices = selectionActionIndices();
@@ -683,28 +716,11 @@ Editor::bakeSelectionToObject()
     }
     renderTexture.display();
 
-    // unique texture id "baked" (baked_2, baked_3, ...): the primary
-    // group's display name seeds it when a group was baked
-    std::string base = "baked";
-    if (not mSelectedGroupId.empty())
-    {
-        for (const auto& [gid, gname] : mObjectGroups)
-        {
-            if (gid == mSelectedGroupId)
-            {
-                std::string sanitized;
-                for (const char c : gname)
-                {
-                    sanitized += std::isalnum(static_cast<unsigned char>(c))
-                        ? static_cast<char>(
-                            std::tolower(static_cast<unsigned char>(c)))
-                        : '_';
-                }
-                if (not sanitized.empty()) { base = sanitized; }
-                break;
-            }
-        }
-    }
+    // the entered name becomes the object name AND the file name of
+    // the png + reuse json (already-occupied names get a _2, _3, ...
+    // suffix so existing bakes are never overwritten)
+    const std::string base = name.empty() ? defaultBakeName()
+                                         : sanitizeBakedName(name);
     std::string id = base;
     std::error_code ec;
     std::filesystem::create_directories("assets/scenes/objects", ec);
@@ -2781,6 +2797,43 @@ Editor::drawGroupSelectionOverlay()
                           { center.x, center.y + 9.f },
                           IM_COL32(255, 200, 60, 255), 2.f);
     }
+}
+
+void
+Editor::drawBakeNameWindow()
+{
+    if (not mShowBakeNameWindow) { return; }
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(360.f, 0.f), ImGuiCond_Appearing);
+    if (ImGui::Begin("Bake object", &mShowBakeNameWindow,
+                     ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse))
+    {
+        ImGui::TextWrapped("Name of the baked object - it becomes the "
+                           "object name and the file name of the texture "
+                           "png and the reuse json.");
+        const bool apply = ImGui::InputText(
+            "Name##bakeObject", mBakeNameBuffer, sizeof(mBakeNameBuffer),
+            ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        if (ImGui::Button("Bake"))
+        {
+            const std::string name = mBakeNameBuffer;
+            mShowBakeNameWindow = false;
+            bakeSelectionToObject(name);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) { mShowBakeNameWindow = false; }
+        if (apply)
+        {
+            const std::string name = mBakeNameBuffer;
+            mShowBakeNameWindow = false;
+            bakeSelectionToObject(name);
+        }
+        ImGui::TextDisabled("suggestion: %s", defaultBakeName().c_str());
+    }
+    ImGui::End();
 }
 
 void
@@ -5036,7 +5089,9 @@ Editor::drawToolContextMenu()
                         static_cast<int>(selectionCount));
             if (ImGui::Button("Bake to object", ImVec2(-FLT_MIN, 0.f)))
             {
-                bakeSelectionToObject();
+                std::snprintf(mBakeNameBuffer, sizeof(mBakeNameBuffer),
+                              "%s", defaultBakeName().c_str());
+                mShowBakeNameWindow = true;
                 mShowToolContextMenu = false;
             }
             if (ImGui::Button("Delete objects", ImVec2(-FLT_MIN, 0.f)))
@@ -7450,10 +7505,24 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
             if (ImGui::Button("+ group")) { createObjectGroup("group"); }
             ImGui::SameLine();
             ImGui::TextDisabled("drag rows onto a group header to move them");
-            // bakes the selection (group(s), rows or the selected object)
-            // into ONE collision-free object with ONE new texture and
-            // saves a reuse json to assets/objects/
-            if (ImGui::Button("Bake to object")) { bakeSelectionToObject(); }
+            // bakes the selection (group(s), rows or the selected
+            // object) into ONE collision-free object with ONE new
+            // texture: a small dialog asks for its name first (object
+            // name + png/json file name), the bake runs on OK/Enter
+            if (ImGui::Button("Bake to object"))
+            {
+                if (selectionActionIndices().empty())
+                {
+                    fmt::print("LevelEditor: bake needs a selection (a "
+                               "group, rows or an object).\n");
+                }
+                else
+                {
+                    std::snprintf(mBakeNameBuffer, sizeof(mBakeNameBuffer),
+                                  "%s", defaultBakeName().c_str());
+                    mShowBakeNameWindow = true;
+                }
+            }
             ImGui::SameLine();
             if (ImGui::Button("Load object..."))
             {
@@ -7566,6 +7635,7 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
 
     drawSelectionModeHud();
     drawRenameWindow();
+    drawBakeNameWindow();
     drawGroupRenameWindow();
     drawCreateLevelWindow();
     drawEditorSettings();
