@@ -14,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include <SFML/Graphics/RectangleShape.hpp>
+#include <SFML/Graphics/RenderTexture.hpp>
 #include <SFML/Graphics/Sprite.hpp>
 #include <SFML/Window/Event.hpp>
 #include <SFML/Window/Mouse.hpp>
@@ -517,13 +518,15 @@ Editor::deleteObject()
 void
 Editor::deleteSelectedObjects()
 {
-    // deleting (multi-)selected objects also drops a selected group:
-    // its members may be gone with them
-    mSelectedGroupId.clear();
     if (not mWorld) { return; }
-    // DEL hits the shift-click selection first, then the single selected
-    // row; one undo (Delete) entry per removed object
-    std::vector<int> indices = mMultiSelectedIndices;
+    // DEL/Delete objects removes the members of every SELECTED GROUP
+    // first, then the shift/ctrl-click row selection, then the single
+    // selected row; one undo (Delete) entry per removed object
+    std::vector<int> indices = selectedGroupsMemberIndices();
+    for (const int index : mMultiSelectedIndices)
+    {
+        indices.push_back(index);
+    }
     std::sort(indices.begin(), indices.end());
     indices.erase(std::unique(indices.begin(), indices.end()),
                   indices.end());
@@ -559,6 +562,304 @@ Editor::deleteSelectedObjects()
     mWorld->setSelectedHighlight(b2_nullBodyId);
     syncMultiSelectionHighlight();
     fmt::print("LevelEditor: deleted {} object(s).\n", indices.size());
+}
+
+void
+Editor::removeCollidersOfSelection()
+{
+    if (mWorld == nullptr) { return; }
+    const std::vector<int> indices = selectionActionIndices();
+    if (indices.empty()) { return; }
+    auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    const ELevel level = mWorld->getActiveLevel();
+    int removed = 0;
+    for (const int index : indices)
+    {
+        if (index < 0 or index >= static_cast<int>(objects.size()))
+        {
+            continue;
+        }
+        auto& object = objects.at(static_cast<std::size_t>(index));
+        if (not object.mHasPhysics and object.mCollisionParts.empty())
+        {
+            continue;
+        }
+        UndoEntry entry{ level, index, UndoEntry::Kind::Edit, object, object };
+        // collider removed: the body is recreated collision-free, the
+        // rendered sprite stays exactly as it is
+        object.mHasPhysics = false;
+        object.mCollisionParts.clear();
+        mWorld->updateSceneObject(object.mPhysicsBodyId);
+        entry.after = object;
+        if (index == mSelectedIndex)
+        {
+            // the body was recreated: keep the scene selection on it
+            mSelectedBodyId = object.mPhysicsBodyId;
+            mWorld->setSelectedHighlight(mSelectedBodyId);
+        }
+        pushUndoEntry(entry);
+        ++removed;
+    }
+    if (removed == 0) { return; }
+    // the bodies were recreated: the multi-selection highlight must point
+    // at the new body ids, and the edit buffers re-sync (HasPhysics etc.)
+    syncMultiSelectionHighlight();
+    mLastSelectedIndex = -1;
+    if (mSelectedIndex >= 0) { syncEditBuffersFromSelection(); }
+    fmt::print("LevelEditor: removed the collider(s) of {} object(s).\n",
+               removed);
+}
+
+void
+Editor::bakeSelectionToObject()
+{
+    if (mWorld == nullptr) { return; }
+    const std::vector<int> indices = selectionActionIndices();
+    if (indices.empty())
+    {
+        fmt::print("LevelEditor: bake needs a selection (a group, rows or "
+                   "an object).\n");
+        return;
+    }
+    auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    const ELevel level = mWorld->getActiveLevel();
+    for (const int index : indices)
+    {
+        if (index < 0 or index >= static_cast<int>(objects.size()))
+        {
+            return;
+        }
+    }
+    const sf::FloatRect bbox = groupBBox(indices);
+    if (bbox.size.x <= 0.f or bbox.size.y <= 0.f)
+    {
+        fmt::print("LevelEditor: bake: the selection has no extent.\n");
+        return;
+    }
+    SceneTextureRegistry& registry = mWorld->getTextureRegistry();
+
+    // render every member's sprite into one texture, exactly like the
+    // renderer draws it (texture rect, scale, rotation, visual + semantic
+    // offset), through a view that maps the bbox 1:1 onto the texture
+    const sf::Vector2u textureSize{
+        static_cast<unsigned>(std::max(1, static_cast<int>(
+            std::round(bbox.size.x)))),
+        static_cast<unsigned>(std::max(1, static_cast<int>(
+            std::round(bbox.size.y)))) };
+    sf::RenderTexture renderTexture(textureSize);
+    renderTexture.setView(sf::View(bbox));
+    renderTexture.clear(sf::Color::Transparent);
+    int layer = 1;
+    bool first = true;
+    for (const int index : indices)
+    {
+        const auto& object = objects.at(static_cast<std::size_t>(index));
+        if (first)
+        {
+            layer = object.mLayer;
+            first = false;
+        }
+        const sf::Texture* texture = registry.texture(object.mTextureId);
+        if (texture == nullptr) { continue; }
+        const sf::IntRect rect = registry.textureRect(
+            object.mTextureId, object.mTileCol, object.mTileRow);
+        const sf::Vector2f rectSize{ static_cast<float>(rect.size.x),
+                                    static_cast<float>(rect.size.y) };
+        sf::Sprite sprite(*texture, rect);
+        sprite.setScale(
+            sf::Vector2f{
+                Converter::metersToPixels(object.mSize.x) / rectSize.x,
+                Converter::metersToPixels(object.mSize.y) / rectSize.y });
+        sprite.setOrigin(rectSize / 2.f);
+        sprite.setPosition(sf::Vector2f{
+            Converter::metersToPixels(object.mPosition.x)
+                + Converter::metersToPixels(object.mVisualOffset.x)
+                + registry.semanticOffsetPx(object.mTextureId).x,
+            Converter::metersToPixels(object.mPosition.y)
+                + Converter::metersToPixels(object.mVisualOffset.y)
+                + registry.semanticOffsetPx(object.mTextureId).y });
+        sprite.setRotation(sf::radians(object.mRotation));
+        renderTexture.draw(sprite);
+    }
+    renderTexture.display();
+
+    // unique texture id "baked" (baked_2, baked_3, ...): the primary
+    // group's display name seeds it when a group was baked
+    std::string base = "baked";
+    if (not mSelectedGroupId.empty())
+    {
+        for (const auto& [gid, gname] : mObjectGroups)
+        {
+            if (gid == mSelectedGroupId)
+            {
+                std::string sanitized;
+                for (const char c : gname)
+                {
+                    sanitized += std::isalnum(static_cast<unsigned char>(c))
+                        ? static_cast<char>(
+                            std::tolower(static_cast<unsigned char>(c)))
+                        : '_';
+                }
+                if (not sanitized.empty()) { base = sanitized; }
+                break;
+            }
+        }
+    }
+    std::string id = base;
+    std::error_code ec;
+    std::filesystem::create_directories("assets/scenes/objects", ec);
+    std::filesystem::create_directories("assets/objects", ec);
+    for (int suffix = 2; std::filesystem::exists(
+             fmt::format("assets/scenes/objects/{}.png", id)); ++suffix)
+    {
+        id = fmt::format("{}_{}", base, suffix);
+    }
+    const std::string pngPath = fmt::format(
+        "assets/scenes/objects/{}.png", id);
+    if (not renderTexture.getTexture().copyToImage().saveToFile(pngPath))
+    {
+        fmt::print("LevelEditor: bake: could not write {}.\n", pngPath);
+        return;
+    }
+    if (not registry.registerImage(id, pngPath))
+    {
+        fmt::print("LevelEditor: bake: could not register '{}'.\n", id);
+        return;
+    }
+
+    // the members are replaced by the baked object: delete them (with
+    // undo entries, exactly like Delete objects), then add the new
+    // collision-free single object on top
+    exitSelectionMode();
+    for (int k = static_cast<int>(indices.size()) - 1; k >= 0; --k)
+    {
+        const int index = indices.at(static_cast<std::size_t>(k));
+        if (index >= static_cast<int>(objects.size())) { continue; }
+        UndoEntry entry{ level, index, UndoEntry::Kind::Delete,
+                         objects.at(static_cast<std::size_t>(index)), {} };
+        mWorld->removeSceneObject(
+            objects.at(static_cast<std::size_t>(index)).mPhysicsBodyId);
+        adjustUndoIndicesForRemoval(entry.level, index);
+        pushUndoEntry(entry);
+    }
+    // NOTE: the ctor takes PIXELS and converts px -> meters itself
+    // (level-data convention), so the raw bbox values go in here - a
+    // manual pixelsToMeters would double-convert and shrink the baked
+    // object to 1/32 of its size at the wrong position
+    SceneObjectPhysicsParameters baked{
+        { bbox.position.x + bbox.size.x / 2.f,
+          bbox.position.y + bbox.size.y / 2.f },
+        { bbox.size.x, bbox.size.y },
+        id,
+        b2BodyType::b2_staticBody,
+        id,
+        EntityType::None,
+        layer,
+        0.f,
+        false, // baked objects are decoration: no collision
+        -1, -1,
+        { 0.f, 0.f } };
+    auto& added = mWorld->addSceneObject(level, std::move(baked));
+    mSelectedIndex = static_cast<int>(objects.size()) - 1;
+    mLastSelectedIndex = -1;
+    mScrollListToSelection = true;
+    pushUndoEntry({ level, mSelectedIndex, UndoEntry::Kind::Add, {}, added });
+    syncEditBuffersFromSelection();
+
+    // reuse json next to the png's sibling folder: the object can be
+    // loaded back into any level with 'Load object'
+    const nlohmann::json data = {
+        { "name", id },
+        { "texture", pngPath },
+        { "width", bbox.size.x },
+        { "height", bbox.size.y },
+        { "position", std::vector<float>{
+              bbox.position.x + bbox.size.x / 2.f,
+              bbox.position.y + bbox.size.y / 2.f } },
+        { "layer", layer } };
+    const std::string jsonPath = fmt::format("assets/objects/{}.json", id);
+    std::ofstream out(jsonPath);
+    out << data.dump(2) << std::endl;
+    fmt::print("LevelEditor: baked {} object(s) into '{}' ({}x{} px), "
+               "saved as {}.\n",
+               indices.size(), id, textureSize.x, textureSize.y, jsonPath);
+}
+
+void
+Editor::loadBakedObject(const std::string& jsonPath)
+{
+    if (mWorld == nullptr) { return; }
+    try
+    {
+        std::ifstream in(jsonPath);
+        if (not in.is_open())
+        {
+            fmt::print("LevelEditor: could not open {}.\n", jsonPath);
+            return;
+        }
+        const nlohmann::json data = nlohmann::json::parse(in);
+        const std::string name = data.value("name", std::string("object"));
+        const std::string texturePath
+            = data.value("texture", std::string());
+        if (texturePath.empty())
+        {
+            fmt::print("LevelEditor: {}: missing 'texture'.\n", jsonPath);
+            return;
+        }
+        std::error_code ec;
+        if (not std::filesystem::exists(texturePath, ec))
+        {
+            fmt::print("LevelEditor: baked texture {} is missing.\n",
+                       texturePath);
+            return;
+        }
+        // registry id = png file stem (same rule the bake step uses)
+        const std::string id = std::filesystem::path(texturePath)
+                                   .stem().string();
+        SceneTextureRegistry& registry = mWorld->getTextureRegistry();
+        if (registry.texture(id) == nullptr)
+        {
+            if (not registry.registerImage(id, texturePath))
+            {
+                return;
+            }
+        }
+        const float width = data.value("width", 32.f);
+        const float height = data.value("height", 32.f);
+        const std::vector<float> position
+            = data.value("position", std::vector<float>{ 320.f, 100.f });
+        const int layer = data.value("layer", 1);
+        const ELevel level = mWorld->getActiveLevel();
+        // NOTE: ctor takes PIXELS (converts px -> meters itself)
+        SceneObjectPhysicsParameters object{
+            { position.at(0), position.at(1) },
+            { width, height },
+            name,
+            b2BodyType::b2_staticBody,
+            id,
+            EntityType::None,
+            layer,
+            0.f,
+            false, // baked objects are decoration: no collision
+            -1, -1,
+            { 0.f, 0.f } };
+        auto& objects = mWorld->getSceneObjects().at(level);
+        auto& added = mWorld->addSceneObject(level, std::move(object));
+        clearGroupSelection();
+        mSelectedIndex = static_cast<int>(objects.size()) - 1;
+        mLastSelectedIndex = -1;
+        mScrollListToSelection = true;
+        pushUndoEntry({ level, mSelectedIndex, UndoEntry::Kind::Add, {},
+                        added });
+        syncEditBuffersFromSelection();
+        fmt::print("LevelEditor: loaded baked object '{}' from {}.\n",
+                   name, jsonPath);
+    }
+    catch (const std::exception& e)
+    {
+        fmt::print("LevelEditor: failed to load {}: {}.\n", jsonPath,
+                   e.what());
+    }
 }
 
 void
@@ -1324,7 +1625,7 @@ void
 Editor::exitSelectionMode()
 {
     // a selected group leaves the scene with the selection mode
-    if (not mSelectedGroupId.empty()) { selectGroup(""); }
+    clearGroupSelection();
     if (not mWorld) { return; }
     mSelectedBodyId = b2_nullBodyId;
     mDragMode = DragMode::None;
@@ -2125,6 +2426,10 @@ Editor::selectGroup(const std::string& groupId)
 {
     if (mWorld == nullptr) { return; }
     mSelectedGroupId = groupId;
+    // a group selection is a single-group selection: ctrl-click toggles
+    // further groups on top (toggleGroupSelection)
+    mSelectedGroupIds.clear();
+    if (not groupId.empty()) { mSelectedGroupIds.push_back(groupId); }
     // a group selection replaces the single-object and character selection;
     // the edit buffers fall back to their defaults (no single object)
     mSelectedIndex = -1;
@@ -2143,11 +2448,96 @@ Editor::selectGroup(const std::string& groupId)
 }
 
 void
+Editor::toggleGroupSelection(const std::string& groupId)
+{
+    if (mWorld == nullptr or groupId.empty()) { return; }
+    const auto it = std::find(mSelectedGroupIds.begin(),
+                              mSelectedGroupIds.end(), groupId);
+    if (it != mSelectedGroupIds.end())
+    {
+        mSelectedGroupIds.erase(it);
+    }
+    else
+    {
+        mSelectedGroupIds.push_back(groupId);
+    }
+    if (mSelectedGroupIds.empty())
+    {
+        selectGroup("");
+        return;
+    }
+    // the last clicked group is the primary one (kept in mSelectedGroupId
+    // for the single-group code paths)
+    mSelectedGroupId = mSelectedGroupIds.back();
+    mSelectedIndex = -1;
+    mMainCharRowSelected = false;
+    mSelectedBodyId = b2_nullBodyId;
+    mWorld->setCharacterSelection({}, {}, false);
+    mWorld->setSelectedHighlight(b2_nullBodyId);
+    updatePivotMarker();
+    mMultiSelectedIndices = selectedGroupsMemberIndices();
+    mMultiSelectAnchorIndex = -1;
+    syncMultiSelectionHighlight();
+    fmt::print("LevelEditor: group selection: {} group(s), {} member(s).\n",
+               mSelectedGroupIds.size(), mMultiSelectedIndices.size());
+}
+
+void
+Editor::clearGroupSelection()
+{
+    if (mSelectedGroupId.empty() and mSelectedGroupIds.empty()) { return; }
+    mSelectedGroupId.clear();
+    mSelectedGroupIds.clear();
+    mMultiSelectedIndices.clear();
+    syncMultiSelectionHighlight();
+}
+
+bool
+Editor::isGroupSelected(const std::string& groupId) const
+{
+    return std::find(mSelectedGroupIds.begin(), mSelectedGroupIds.end(),
+                     groupId) != mSelectedGroupIds.end();
+}
+
+std::vector<int>
+Editor::selectedGroupsMemberIndices() const
+{
+    std::vector<int> indices;
+    for (const auto& groupId : mSelectedGroupIds)
+    {
+        for (const int index : groupMemberIndices(groupId))
+        {
+            indices.push_back(index);
+        }
+    }
+    std::sort(indices.begin(), indices.end());
+    indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
+    return indices;
+}
+
+std::vector<int>
+Editor::selectionActionIndices() const
+{
+    // selected groups win (their members ARE the multi-selection then);
+    // without a group selection the row multi-selection applies, and a
+    // single selected row is the fallback
+    std::vector<int> indices = selectedGroupsMemberIndices();
+    if (indices.empty()) { indices = mMultiSelectedIndices; }
+    if (indices.empty() and mSelectedIndex >= 0)
+    {
+        indices.push_back(mSelectedIndex);
+    }
+    std::sort(indices.begin(), indices.end());
+    indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
+    return indices;
+}
+
+void
 Editor::beginGroupDrag(DragMode mode, int handle,
                         const sf::Vector2f& mouseWorldPosPx)
 {
-    if (mWorld == nullptr or mSelectedGroupId.empty()) { return; }
-    const auto members = groupMemberIndices(mSelectedGroupId);
+    if (mWorld == nullptr or mSelectedGroupIds.empty()) { return; }
+    const auto members = selectedGroupsMemberIndices();
     if (members.empty()) { return; }
     const auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
     mGroupDragIndices = members;
@@ -2353,8 +2743,8 @@ Editor::endGroupDrag()
 void
 Editor::drawGroupSelectionOverlay()
 {
-    if (mWorld == nullptr or mSelectedGroupId.empty()) { return; }
-    const auto members = groupMemberIndices(mSelectedGroupId);
+    if (mWorld == nullptr or mSelectedGroupIds.empty()) { return; }
+    const auto members = selectedGroupsMemberIndices();
     if (members.empty()) { return; }
     const sf::FloatRect bbox = groupBBox(members);
     // world px -> screen px, same factor the panel positions use
@@ -4529,6 +4919,36 @@ Editor::cycleTool()
     }
 }
 
+std::vector<int>
+Editor::objectsIntersectingRect(const sf::FloatRect& rect) const
+{
+    std::vector<int> indices;
+    if (mWorld == nullptr) { return indices; }
+    const auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    for (int i = 0; i < static_cast<int>(objects.size()); ++i)
+    {
+        // rotation-aware world AABB of the object (same math as
+        // groupBBox, so the band hits what the group overlay shows)
+        const auto& object = objects.at(static_cast<std::size_t>(i));
+        const float cx = Converter::metersToPixels(object.mPosition.x);
+        const float cy = Converter::metersToPixels(object.mPosition.y);
+        const float hw = Converter::metersToPixels(object.mSize.x) / 2.f;
+        const float hh = Converter::metersToPixels(object.mSize.y) / 2.f;
+        const float c = std::abs(std::cos(object.mRotation));
+        const float sn = std::abs(std::sin(object.mRotation));
+        const float ex = c * hw + sn * hh;
+        const float ey = sn * hw + c * hh;
+        if (cx - ex <= rect.position.x + rect.size.x
+            and cx + ex >= rect.position.x
+            and cy - ey <= rect.position.y + rect.size.y
+            and cy + ey >= rect.position.y)
+        {
+            indices.push_back(i);
+        }
+    }
+    return indices;
+}
+
 void
 Editor::selectObjectAt(const sf::Vector2f& mouseWorldPosPx)
 {
@@ -4606,6 +5026,31 @@ Editor::drawToolContextMenu()
     // the menu has no close button: End() is paired unconditionally
     if (ImGui::Begin("##levelEditorToolMenu", nullptr, flags))
     {
+        // selection actions: offered whenever objects are selected
+        // (multi-selected rows, selected group(s) or a single row); they
+        // act on exactly the rows the buttons in the object list act on
+        const std::size_t selectionCount = selectionActionIndices().size();
+        if (selectionCount > 0)
+        {
+            ImGui::Text("Selection (%d object(s))",
+                        static_cast<int>(selectionCount));
+            if (ImGui::Button("Bake to object", ImVec2(-FLT_MIN, 0.f)))
+            {
+                bakeSelectionToObject();
+                mShowToolContextMenu = false;
+            }
+            if (ImGui::Button("Delete objects", ImVec2(-FLT_MIN, 0.f)))
+            {
+                deleteSelectedObjects();
+                mShowToolContextMenu = false;
+            }
+            if (ImGui::Button("Remove colliders", ImVec2(-FLT_MIN, 0.f)))
+            {
+                removeCollidersOfSelection();
+                mShowToolContextMenu = false;
+            }
+            ImGui::Separator();
+        }
         ImGui::TextUnformatted("Tools");
 
         // mode entries share the look of the sidebar buttons; selecting a
@@ -4819,17 +5264,101 @@ Editor::handleMouseEvent(const sf::Event &event, const sf::Vector2f &mouseWorldP
     if (mActiveTool != Tool::Resize && mActiveTool != Tool::Rotate)
     {
         // no transform tool: hover highlights the object, a left click
-        // selects it (orange fill, no handles); no dragging here
+        // selects it (orange fill, no handles); a left drag on EMPTY
+        // space opens a rubber-band selection rectangle (same drag-open
+        // as the collider tool) that selects every object it intersects
         if (const auto* pressed = event.getIf<sf::Event::MouseButtonPressed>())
         {
             if (pressed->button == sf::Mouse::Button::Left)
             {
-                selectObjectAt(mouseWorldPosPx);
+                const ELevel activeLevel = mWorld->getActiveLevel();
+                const b2Vec2 positionPx{ mouseWorldPosPx.x, mouseWorldPosPx.y };
+                if (B2_IS_NULL(mWorld->getSceneObjectAt(activeLevel,
+                                                       positionPx)))
+                {
+                    // empty space: open the rubber band (CTRL keeps an
+                    // existing selection and adds to it on release)
+                    if (not ImGui::GetIO().KeyCtrl)
+                    {
+                        clearGroupSelection();
+                        mMultiSelectedIndices.clear();
+                        mMultiSelectAnchorIndex = -1;
+                        syncMultiSelectionHighlight();
+                    }
+                    mRubberBandActive = true;
+                    mRubberBandStartPx = mouseWorldPosPx;
+                    mWorld->setResizePreview(mouseWorldPosPx, { 1.f, 1.f },
+                                             true, 0.f);
+                }
+                else
+                {
+                    selectObjectAt(mouseWorldPosPx);
+                }
+            }
+            return;
+        }
+        if (mRubberBandActive and event.is<sf::Event::MouseButtonReleased>())
+        {
+            const auto* released
+                = event.getIf<sf::Event::MouseButtonReleased>();
+            if (released->button == sf::Mouse::Button::Left)
+            {
+                // release commits the rubber band: every object whose
+                // (rotated) AABB intersects the dragged rectangle joins
+                // the row multi-selection (bake/delete/remove colliders
+                // and the Delete objects button act on it)
+                mRubberBandActive = false;
+                mWorld->setResizePreview({}, {}, false);
+                const sf::Vector2f size = mouseWorldPosPx
+                    - mRubberBandStartPx;
+                const bool tinyBand = std::abs(size.x) < 2.f
+                    and std::abs(size.y) < 2.f;
+                if (tinyBand)
+                {
+                    // a click without a drag: previous empty-click
+                    // behaviour (deselect)
+                    selectObjectAt(mouseWorldPosPx);
+                    return;
+                }
+                const sf::FloatRect band{
+                    { std::min(mRubberBandStartPx.x, mouseWorldPosPx.x),
+                      std::min(mRubberBandStartPx.y, mouseWorldPosPx.y) },
+                    { std::abs(size.x), std::abs(size.y) } };
+                for (const int index : objectsIntersectingRect(band))
+                {
+                    mMultiSelectedIndices.push_back(index);
+                }
+                std::sort(mMultiSelectedIndices.begin(),
+                          mMultiSelectedIndices.end());
+                mMultiSelectedIndices.erase(
+                    std::unique(mMultiSelectedIndices.begin(),
+                                mMultiSelectedIndices.end()),
+                    mMultiSelectedIndices.end());
+                mMultiSelectAnchorIndex = -1;
+                // a single hit stays a single selection (edit buffers,
+                // object details); more than one shows the outlines
+                mSelectedIndex = mMultiSelectedIndices.size() == 1
+                    ? mMultiSelectedIndices.front() : -1;
+                mLastSelectedIndex = -1;
+                if (mSelectedIndex >= 0) { syncEditBuffersFromSelection(); }
+                syncMultiSelectionHighlight();
+                fmt::print("LevelEditor: rubber-band selected {} "
+                           "object(s).\n",
+                           mMultiSelectedIndices.size());
             }
             return;
         }
         if (event.is<sf::Event::MouseMoved>() && mDragMode == DragMode::None)
         {
+            if (mRubberBandActive)
+            {
+                const sf::Vector2f size = mouseWorldPosPx
+                    - mRubberBandStartPx;
+                mWorld->setResizePreview(
+                    mRubberBandStartPx + size / 2.f,
+                    { std::abs(size.x), std::abs(size.y) }, true, 0.f);
+                return;
+            }
             const ELevel activeLevel = mWorld->getActiveLevel();
             // getSceneObjectAt hit-tests the object rects in PIXELS
             const b2Vec2 positionPx{ mouseWorldPosPx.x, mouseWorldPosPx.y };
@@ -4867,15 +5396,16 @@ Editor::handleMouseEvent(const sf::Event &event, const sf::Vector2f &mouseWorldP
             return;
         }
 
-        if (not mSelectedGroupId.empty())
+        if (not mSelectedGroupIds.empty())
         {
-            // a group is selected: scene presses transform EVERY member at
-            // once (resize tool: move + resize via the bbox handles, rotate
-            // tool: rotate around the bbox center)
+            // group(s) are selected: scene presses transform EVERY member
+            // of EVERY selected group at once (resize tool: move + resize
+            // via the union bbox handles, rotate tool: rotate around the
+            // union bbox center)
             if (transformToolActive())
             {
                 const sf::FloatRect bbox = groupBBox(
-                    groupMemberIndices(mSelectedGroupId));
+                    selectedGroupsMemberIndices());
                 const bool inside = mouseWorldPosPx.x
                         >= bbox.position.x - kGroupPressTolerance
                     and mouseWorldPosPx.x
@@ -4930,9 +5460,9 @@ Editor::handleMouseEvent(const sf::Event &event, const sf::Vector2f &mouseWorldP
                     }
                 }
             }
-            // press outside the group (or no transform tool): drop the
+            // press outside the groups (or no transform tool): drop the
             // group selection and fall through to the single-object logic
-            selectGroup("");
+            clearGroupSelection();
         }
 
         if (not B2_IS_NULL(mSelectedBodyId))
@@ -6600,7 +7130,7 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
                 else
                 {
                     mMainCharRowSelected = true;
-                    mSelectedGroupId.clear();
+                    clearGroupSelection();
                     mSelectedIndex = -1;
                     mLastSelectedIndex = -1;
                     mSelectedBodyId = b2_nullBodyId;
@@ -6701,7 +7231,7 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
                         // plain click on another row: single selection
                         // (and the new anchor for later shift-click ranges);
                         // a selected group loses its selection to the row
-                        mSelectedGroupId.clear();
+                        clearGroupSelection();
                         mMultiSelectedIndices.clear();
                         mMultiSelectAnchorIndex = i;
                         syncMultiSelectionHighlight();
@@ -6828,7 +7358,7 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
                 // only REAL groups are selectable: the "(no group)"
                 // section is not a group, an empty id never matches
                 const bool groupSelected = not groupId.empty()
-                    and mSelectedGroupId == groupId;
+                    and isGroupSelected(groupId);
                 const std::string label = fmt::format(
                     "{} ({})###group_{}", title, memberCount,
                     groupId.empty() ? "none" : groupId);
@@ -6856,9 +7386,19 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
                 if (showActions and headerClicked)
                 {
                     // clicking a header selects the group (every member
-                    // gets the outline) - a second click deselects it; the
-                    // collapse toggle happens through the arrow on the left
-                    selectGroup(groupSelected ? "" : groupId);
+                    // gets the outline) - a second click deselects it;
+                    // CTRL-click adds/removes the group to/from the
+                    // multi-group selection (transform/delete several
+                    // groups at once); the collapse toggle happens through
+                    // the arrow on the left
+                    if (ImGui::GetIO().KeyCtrl)
+                    {
+                        toggleGroupSelection(groupId);
+                    }
+                    else
+                    {
+                        selectGroup(groupSelected ? "" : groupId);
+                    }
                 }
                 if (ImGui::BeginDragDropTarget())
                 {
@@ -6910,6 +7450,30 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
             if (ImGui::Button("+ group")) { createObjectGroup("group"); }
             ImGui::SameLine();
             ImGui::TextDisabled("drag rows onto a group header to move them");
+            // bakes the selection (group(s), rows or the selected object)
+            // into ONE collision-free object with ONE new texture and
+            // saves a reuse json to assets/objects/
+            if (ImGui::Button("Bake to object")) { bakeSelectionToObject(); }
+            ImGui::SameLine();
+            if (ImGui::Button("Load object..."))
+            {
+                if (not mObjectFileBrowser)
+                {
+                    mObjectFileBrowser = std::make_unique<ImGui::FileBrowser>();
+                    mObjectFileBrowser->SetTypeFilters({ ".json" });
+                }
+                mObjectFileBrowser->Open();
+            }
+            if (mObjectFileBrowser)
+            {
+                mObjectFileBrowser->Display();
+                if (mObjectFileBrowser->HasSelected())
+                {
+                    loadBakedObject(
+                        mObjectFileBrowser->GetSelected().string());
+                    mObjectFileBrowser->ClearSelected();
+                }
+            }
             for (const auto& [id, name] : mObjectGroups)
             {
                 drawGroupSection(id, name, true);
@@ -6930,9 +7494,9 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
                 }
                 if (ImGui::Selectable("Delete group"))
                 {
-                    if (mSelectedGroupId == mGroupActionId)
+                    if (isGroupSelected(mGroupActionId))
                     {
-                        selectGroup("");
+                        clearGroupSelection();
                     }
                     deleteObjectGroup(mGroupActionId);
                     ImGui::CloseCurrentPopup();
@@ -6966,13 +7530,24 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
         }
         drawObjectDetails(selected);
 
-        // deletes the shift/ctrl-click multi-selection when present,
-        // else the single selected row (DEL key does the same)
-        if (ImGui::Button(mMultiSelectedIndices.size() > 1
-                              ? "Delete objects"
-                              : "Delete object"))
+        // deletes the shift/ctrl-click multi-selection and, when group(s)
+        // are selected, every member of every selected group; without a
+        // multi-selection it deletes the single selected row (DEL key
+        // does the same)
+        const std::size_t actionCount = std::max(
+            mMultiSelectedIndices.size(), selectedGroupsMemberIndices().size());
+        if (ImGui::Button(actionCount > 1 ? "Delete objects"
+                                          : "Delete object"))
         {
             deleteSelectedObjects();
+        }
+        ImGui::SameLine();
+        // strips the tile colliders of the selection (group(s), rows or
+        // the selected row): bodies are recreated collision-free, the
+        // sprites stay as they are
+        if (ImGui::Button("Remove colliders"))
+        {
+            removeCollidersOfSelection();
         }
         ImGui::SameLine();
         if (ImGui::Button("Reload level")) { switchLevel(mSelectedLevel); }

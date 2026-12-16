@@ -198,6 +198,8 @@ class Editor
     float mReferenceZoom{1.f};
     float mReferenceOpacity{1.f};
     std::unique_ptr<ImGui::FileBrowser> mReferenceFileBrowser;
+    /// baked-object json browser (load saved baked objects into the level)
+    std::unique_ptr<ImGui::FileBrowser> mObjectFileBrowser;
     /// player-screen grid overlay drawn on top of the reference image:
     /// cells keep the 640x360 (16:9) aspect ratio, so each cell shows
     /// what would fit on a player's screen
@@ -444,10 +446,38 @@ class Editor
     std::vector<int> groupMemberIndices(const std::string& groupId) const;
     /// axis-aligned bounding box (world px) over the given object rows
     sf::FloatRect groupBBox(const std::vector<int>& indices) const;
+    /// gathers the rows the current selection acts on: the members of
+    /// every selected group, else the row multi-selection, else the
+    /// single selected row (ascending, unique)
+    std::vector<int> selectionActionIndices() const;
+    /// bakes the current selection (selected groups, else the row
+    /// multi-selection, else the selected row) into ONE object with ONE
+    /// new texture: the members' sprites are rendered into a new png
+    /// (assets/scenes/objects/), the members are deleted and replaced by
+    /// a single collision-free object; a reuse json is written to
+    /// assets/objects/ so the baked object can be loaded again
+    void bakeSelectionToObject();
+    /// loads a baked-object json (see bakeSelectionToObject) back into
+    /// the level as a new collision-free object
+    void loadBakedObject(const std::string& jsonPath);
+    /// removes the tile colliders (hasPhysics + collision parts) of the
+    /// current selection; the bodies are recreated collision-free, the
+    /// sprites stay untouched; one undoable Edit entry per object
+    void removeCollidersOfSelection();
     /// selects ("" = deselects) a group in the object list: all members
     /// get the multi-selection highlight and scene presses transform the
     /// whole group at once
     void selectGroup(const std::string& groupId);
+    /// ctrl-click on a group header: adds/removes the group to/from the
+    /// multi-group selection (transform/delete act on every selected
+    /// group's members at once)
+    void toggleGroupSelection(const std::string& groupId);
+    /// drops the whole (multi-)group selection
+    void clearGroupSelection();
+    /// true when \p groupId is part of the multi-group selection
+    bool isGroupSelected(const std::string& groupId) const;
+    /// union of the member rows of ALL selected groups (ascending, unique)
+    std::vector<int> selectedGroupsMemberIndices() const;
     /// group transforms: press/move/release applying move, resize and
     /// rotate to every member of the selected group in one drag
     void beginGroupDrag(DragMode mode, int handle,
@@ -477,6 +507,9 @@ class Editor
     /// plain click in the game view without a transform tool: selects the
     /// object under the cursor (list row + edit buffers + fill highlight)
     void selectObjectAt(const sf::Vector2f& mouseWorldPosPx);
+    /// indices of the level's objects whose (rotated) world AABB
+    /// intersects \p rect (px); used by the rubber-band selection
+    std::vector<int> objectsIntersectingRect(const sf::FloatRect& rect) const;
     /// right click in the game view opens the tools menu at the cursor
     void openToolContextMenu(const sf::Vector2i& screenPosPx);
     /// the tools context window (resize/rotate/undo/redo)
@@ -563,6 +596,13 @@ class Editor
     /// scrolls the object list to the selected row on the next list pass
     /// (set when the selection was changed from the scene view / arrows)
     bool mScrollListToSelection;
+    /// rubber-band selection in the game view (no transform tool): a
+    /// left drag on empty space opens a selection rectangle (same
+    /// drag-open as the collider tool); on release every intersecting
+    /// object joins the row multi-selection (CTRL adds to an existing
+    /// selection instead of replacing it)
+    bool mRubberBandActive{ false };
+    sf::Vector2f mRubberBandStartPx{ 0.f, 0.f };
 
     // edit buffers of the currently selected object
     std::string mEditName;
@@ -655,6 +695,10 @@ class Editor
     // group selected in the object list ("" = none): scene drags then
     // transform every member of the group at once
     std::string mSelectedGroupId;
+    // ctrl-click multi-selection of groups (mSelectedGroupId is the last
+    // clicked / primary one): transforms and the delete/bake/collider
+    // actions act on the members of ALL selected groups at once
+    std::vector<std::string> mSelectedGroupIds;
     // group the (single) "group actions" popup acts on (right-click on a
     // group header stores it before the popup opens)
     std::string mGroupActionId;

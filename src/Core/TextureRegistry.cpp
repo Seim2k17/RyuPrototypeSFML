@@ -216,6 +216,40 @@ SceneTextureRegistry::refreshTileset(const std::string& id)
     return mEntries.at(id).loaded;
 }
 
+bool
+SceneTextureRegistry::registerImage(const std::string& id,
+                                    const std::filesystem::path& path)
+{
+    std::error_code ec;
+    if (not std::filesystem::exists(path, ec))
+    {
+        fmt::print("TextureRegistry: registerImage '{}': no file at {}.\\n",
+                   id, path.string());
+        return false;
+    }
+    if (find(id) == nullptr)
+    {
+        addEntry(id, path, false);
+    }
+    else
+    {
+        Entry& entry = *find(id);
+        entry.image = path;
+        entry.loaded = entry.texture.loadFromFile(path);
+        if (std::find(mImageIds.begin(), mImageIds.end(), id)
+            == mImageIds.end())
+        {
+            mImageIds.push_back(id);
+        }
+    }
+    if (not mEntries.at(id).loaded)
+    {
+        fmt::print("TextureRegistry: registerImage '{}': could not load {}.\\n",
+                   id, path.string());
+    }
+    return mEntries.at(id).loaded;
+}
+
 void
 SceneTextureRegistry::load(const std::string& scenesDirectory)
 {

@@ -130,6 +130,13 @@ class SceneTextureRegistry
     /// from parameters; false when the png does not exist or fails to load
     bool refreshTileset(const std::string& id);
 
+    /// registers (or refreshes) a WHOLE-IMAGE texture \p id from \p path;
+    /// used by the level editor after it baked a group of tile objects
+    /// into one new png at runtime; false when the file is missing or
+    /// fails to load
+    bool registerImage(const std::string& id,
+                       const std::filesystem::path& path);
+
     /// plain white texture used when a registered file is missing or the
     /// id is unknown; guarantees rendering/editing never crash
     const sf::Texture& fallbackTexture() const;
