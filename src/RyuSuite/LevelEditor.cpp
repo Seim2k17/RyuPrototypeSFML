@@ -625,6 +625,70 @@ Editor::removeCollidersOfSelection()
                removed);
 }
 
+void
+Editor::duplicateSelection()
+{
+    if (mWorld == nullptr) { return; }
+    const std::vector<int> indices = selectionActionIndices();
+    if (indices.empty()) { return; }
+    auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    const ELevel level = mWorld->getActiveLevel();
+    // shift the duplicates by one grid cell so they are grabbable next
+    // to their originals (same offset for every object keeps a group's
+    // or stroke's relative layout intact)
+    const float offsetMx = Converter::pixelsToMeters(
+        static_cast<float>(mGridCellWidth));
+    const float offsetMy = Converter::pixelsToMeters(
+        static_cast<float>(mGridCellHeight));
+
+    auto nameUsed = [&objects](const std::string& candidate)
+    {
+        for (const auto& object : objects)
+        {
+            if (object.mName == candidate) { return true; }
+        }
+        return false;
+    };
+
+    std::vector<int> duplicateIndices;
+    for (const int index : indices)
+    {
+        if (index < 0 or index >= static_cast<int>(objects.size()))
+        {
+            continue;
+        }
+        SceneObjectPhysicsParameters copy = objects.at(
+            static_cast<std::size_t>(index));
+        // unique name: <name>_copy, <name>_copy2, <name>_copy3, ...
+        std::string name = fmt::format("{}_copy", copy.mName);
+        for (int suffix = 2; nameUsed(name); ++suffix)
+        {
+            name = fmt::format("{}_copy{}", copy.mName, suffix);
+        }
+        copy.mName = name;
+        copy.mPosition.x += offsetMx;
+        copy.mPosition.y += offsetMy;
+        copy.mPhysicsBodyId = b2_nullBodyId;
+        auto& added = mWorld->addSceneObject(level, std::move(copy));
+        const int newIndex = static_cast<int>(objects.size()) - 1;
+        pushUndoEntry({ level, newIndex, UndoEntry::Kind::Add, {}, added });
+        duplicateIndices.push_back(newIndex);
+    }
+    // the duplicates become the new selection (multi-selection highlight
+    // + rows; a single duplicate also fills the edit buffers)
+    clearGroupSelection();
+    mMultiSelectedIndices = duplicateIndices;
+    mMultiSelectAnchorIndex = -1;
+    mSelectedIndex = duplicateIndices.size() == 1
+        ? duplicateIndices.front() : -1;
+    mLastSelectedIndex = -1;
+    mScrollListToSelection = not duplicateIndices.empty();
+    if (mSelectedIndex >= 0) { syncEditBuffersFromSelection(); }
+    syncMultiSelectionHighlight();
+    fmt::print("LevelEditor: duplicated {} object(s).\n",
+               duplicateIndices.size());
+}
+
 std::string
 Editor::defaultBakeName() const
 {
@@ -5094,6 +5158,11 @@ Editor::drawToolContextMenu()
                 mShowBakeNameWindow = true;
                 mShowToolContextMenu = false;
             }
+            if (ImGui::Button("Duplicate", ImVec2(-FLT_MIN, 0.f)))
+            {
+                duplicateSelection();
+                mShowToolContextMenu = false;
+            }
             if (ImGui::Button("Delete objects", ImVec2(-FLT_MIN, 0.f)))
             {
                 deleteSelectedObjects();
@@ -5306,11 +5375,27 @@ Editor::handleMouseEvent(const sf::Event &event, const sf::Vector2f &mouseWorldP
         return;
     }
 
-    // right click: context menu with the editor tools at the cursor
+    // right click: context menu with the editor tools at the cursor; an
+    // object under the cursor is selected first when NOTHING is selected
+    // yet, so the menu's selection actions (duplicate, delete, remove
+    // colliders, bake) are available on a plain right click on it
     if (const auto* pressed = event.getIf<sf::Event::MouseButtonPressed>())
     {
         if (pressed->button == sf::Mouse::Button::Right)
         {
+            if (mActiveTool != Tool::Resize && mActiveTool != Tool::Rotate
+                and mMultiSelectedIndices.empty()
+                and mSelectedGroupIds.empty() and mSelectedIndex < 0)
+            {
+                const ELevel activeLevel = mWorld->getActiveLevel();
+                const b2Vec2 positionPx{ mouseWorldPosPx.x,
+                                         mouseWorldPosPx.y };
+                if (not B2_IS_NULL(mWorld->getSceneObjectAt(
+                        activeLevel, positionPx)))
+                {
+                    selectObjectAt(mouseWorldPosPx);
+                }
+            }
             openToolContextMenu(pressed->position);
             return;
         }

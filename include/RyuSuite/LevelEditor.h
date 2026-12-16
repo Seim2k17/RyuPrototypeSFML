@@ -473,6 +473,12 @@ class Editor
     /// current selection; the bodies are recreated collision-free, the
     /// sprites stay untouched; one undoable Edit entry per object
     void removeCollidersOfSelection();
+    /// duplicates the current selection (selected groups, else the row
+    /// multi-selection, else the selected row): each object is copied,
+    /// shifted by one grid cell, renamed "<name>_copy" and appended to
+    /// the level (one undoable Add entry per duplicate); the duplicates
+    /// become the new selection
+    void duplicateSelection();
     /// selects ("" = deselects) a group in the object list: all members
     /// get the multi-selection highlight and scene presses transform the
     /// whole group at once
