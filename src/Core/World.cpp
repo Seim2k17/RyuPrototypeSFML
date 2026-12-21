@@ -212,7 +212,9 @@ void World::draw() {
                 rect.setRotation(sf::radians(angleRad));
                 rect.setFillColor(sf::Color::Transparent);
                 rect.setOutlineColor(sf::Color(120, 190, 255, 220));
-                rect.setOutlineThickness(-1.f);
+                // thin outline (half a world px): the editor window zooms
+                // the scene, a 1px border would look chunky there
+                rect.setOutlineThickness(-0.5f);
                 mWindow.draw(rect);
             }
             for (const auto& obj : sceneObjects.at(activeLevel))
