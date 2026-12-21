@@ -6694,9 +6694,91 @@ Editor::drawTileCollisionEditor()
 }
 
 void
+Editor::drawColliderOverlay()
+{
+    if (not colliderToolActive() or mWorld == nullptr) { return; }
+    const auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    const float scale = dockZoom();
+    auto* drawList = ImGui::GetForegroundDrawList();
+
+    // red: self-drawn invisible colliders (textureless scene objects)
+    // cyan: tile/object colliders (authored polygon parts or the
+    // default box from the object size)
+    const ImU32 fillInvisible = IM_COL32(255, 70, 70, 36);
+    const ImU32 outlineInvisible = IM_COL32(255, 70, 70, 170);
+    const ImU32 fillTile = IM_COL32(70, 210, 255, 30);
+    const ImU32 outlineTile = IM_COL32(70, 210, 255, 150);
+
+    for (int i = 0; i < static_cast<int>(objects.size()); ++i)
+    {
+        const auto& object = objects.at(static_cast<std::size_t>(i));
+        // decorative objects (Remove colliders / kind None tiles) have
+        // no collider at all - nothing to show for them
+        if (not object.mHasPhysics) { continue; }
+        const bool invisible = object.mTextureId.empty();
+        const ImU32 fill = invisible ? fillInvisible : fillTile;
+        const ImU32 outline = invisible ? outlineInvisible : outlineTile;
+
+        const float cx = Converter::metersToPixels(object.mPosition.x);
+        const float cy = Converter::metersToPixels(object.mPosition.y);
+        // the hull vertices are body-local: the body transform carries
+        // the rotation, so the overlay must rotate them too
+        const float cosR = std::cos(object.mRotation);
+        const float sinR = std::sin(object.mRotation);
+        const auto toScreen = [&](float localPx, float localPy) -> ImVec2
+        {
+            return ImVec2{ (cx + cosR * localPx - sinR * localPy) * scale,
+                           (cy + sinR * localPx + cosR * localPy) * scale };
+        };
+
+        if (object.mCollisionParts.empty())
+        {
+            // default box collider from mSize (full-cell tiles and
+            // plain objects)
+            const float hw = Converter::metersToPixels(object.mSize.x) / 2.f;
+            const float hh = Converter::metersToPixels(object.mSize.y) / 2.f;
+            const ImVec2 points[4] = { toScreen(-hw, -hh),
+                                       toScreen(hw, -hh),
+                                       toScreen(hw, hh),
+                                       toScreen(-hw, hh) };
+            drawList->AddConvexPolyFilled(points, 4, fill);
+            drawList->AddPolyline(points, 4, outline, ImDrawFlags_Closed,
+                                  1.5f);
+        }
+        else
+        {
+            // authored polygon parts (tile sidecar hulls, scene
+            // colliders): same vertex cap + hull rule as Physics
+            for (const auto& part : object.mCollisionParts)
+            {
+                if (part.size() < 3) { continue; }
+                const std::size_t count
+                    = std::min(part.size(), std::size_t{ 8 });
+                ImVec2 points[8];
+                for (std::size_t k = 0; k < count; ++k)
+                {
+                    points[k] = toScreen(
+                        Converter::metersToPixels(part.at(k).x),
+                        Converter::metersToPixels(part.at(k).y));
+                }
+                drawList->AddConvexPolyFilled(points,
+                    static_cast<int>(count), fill);
+                drawList->AddPolyline(points, static_cast<int>(count),
+                                      outline, ImDrawFlags_Closed, 1.5f);
+            }
+        }
+    }
+}
+
+void
 Editor::drawSceneColliderTool()
 {
     if (not colliderToolActive() or mWorld == nullptr) { return; }
+
+    // show EVERY collider of the level while the tool is active (all
+    // self-drawn invisible ones + all tile colliders) before the
+    // edited net, so the working net with its nodes stays on top
+    drawColliderOverlay();
 
     // the net is drawn over the scene with the ImGui foreground draw list:
     // its local space is world px and the editor letterbox scales the view
@@ -6732,6 +6814,13 @@ Editor::drawSceneColliderTool()
         ImGui::End();
         return;
     }
+    ImGui::TextColored({ 1.f, 0.27f, 0.27f, 1.f }, "red");
+    ImGui::SameLine();
+    ImGui::TextUnformatted("= invisible colliders, ");
+    ImGui::SameLine();
+    ImGui::TextColored({ 0.27f, 0.82f, 1.f, 1.f }, "cyan");
+    ImGui::SameLine();
+    ImGui::TextUnformatted("= tile colliders");
     if (mColliderObjectIndex < 0)
     {
         ImGui::TextUnformatted("drag with the LMB over the scene to create "

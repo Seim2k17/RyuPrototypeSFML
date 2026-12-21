@@ -570,6 +570,11 @@ class Editor
     /// per-frame overlay + HUD of the collider tool (net via the ImGui
     /// foreground draw list, actions in a small window)
     void drawSceneColliderTool();
+    /// scene overlay of EVERY collider while the collider tool is
+    /// active: the self-drawn invisible colliders (red) AND the tile/
+    /// object colliders (cyan: authored polygon parts or the default
+    /// box), so their location is visible at a glance
+    void drawColliderOverlay();
     /// game-view mouse input of the collider tool (press = pick
     /// node/select collider/start a new collider, drag = move node,
     /// release = save/commit the new collider)
