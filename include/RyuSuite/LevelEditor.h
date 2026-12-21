@@ -538,8 +538,6 @@ class Editor
     sf::Vector2i tileCellAt(const sf::Vector2f& posPx) const;
     /// world-pixel center of a grid cell
     sf::Vector2f tileCellCenterPx(const sf::Vector2i& cell) const;
-    /// true when any scene object of the active level overlaps \p centerPx
-    bool tileCellOccupied(const sf::Vector2f& centerPx) const;
     /// syncs the grid overlay cell size to the current brush tile + shows it
     void syncTileGridToBrush();
     /// the cell size the grid OVERLAY shows: always the painting grid
@@ -757,8 +755,9 @@ class Editor
     std::vector<StrokeRemoved> mTileStrokeRemoved;
     /// brush-cell preview in the game view (orange overlay, updateTileStroke)
     bool mShowTileBrushPreview;
-    /// place strokes replace tile-sized objects in occupied cells
-    /// (big manually built geometry is never replaced)
+    /// when on, place strokes first replace the tile-sized objects of
+    /// the painted cell; tiles are always placed, also over objects on
+    /// other layers (big geometry is never replaced)
     bool mReplaceTiles;
 
     // tile collision editor state (window + working buffers)

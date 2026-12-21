@@ -3181,30 +3181,6 @@ Editor::tileCellCenterPx(const sf::Vector2i& cell) const
              (static_cast<float>(cell.y) + 0.5f) * cellH };
 }
 
-bool
-Editor::tileCellOccupied(const sf::Vector2f& centerPx) const
-{
-    if (mWorld == nullptr) { return false; }
-    const auto& objects =
-        mWorld->getSceneObjects().at(mWorld->getActiveLevel());
-    const float cellW = static_cast<float>(std::max(mGridCellWidth, 1));
-    const float cellH = static_cast<float>(std::max(mGridCellHeight, 1));
-    for (const auto& object : objects)
-    {
-        const float ox = Converter::metersToPixels(object.mPosition.x);
-        const float oy = Converter::metersToPixels(object.mPosition.y);
-        const float hw = Converter::metersToPixels(object.mSize.x) / 2.f;
-        const float hh = Converter::metersToPixels(object.mSize.y) / 2.f;
-        // small negative slack so exact cell adjacency is no overlap
-        if (std::abs(ox - centerPx.x) < hw + cellW / 2.f - 0.5f
-            and std::abs(oy - centerPx.y) < hh + cellH / 2.f - 0.5f)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 sf::Vector2f
 Editor::gridOverlayCellSize() const
 {
@@ -3343,14 +3319,11 @@ void
 Editor::placeTileAt(const sf::Vector2f& cellCenterPx)
 {
     if (mWorld == nullptr) { return; }
-    if (tileCellOccupied(cellCenterPx))
-    {
-        if (not mReplaceTiles) { return; } // off: occupied cells are skipped
-        // replace: only tile-sized objects of the cell are removed first;
-        // big manually built geometry protects the cell (floor stays)
-        eraseTileAt(cellCenterPx);
-        if (tileCellOccupied(cellCenterPx)) { return; }
-    }
+    // painting always places the tile, even over occupied cells: cosmetic
+    // tiles can cover physics objects and objects on other layers; the
+    // replace option only clears tile-sized objects of the cell first so
+    // the cell is not doubled up (big manually built geometry always stays)
+    if (mReplaceTiles) { eraseTileAt(cellCenterPx); }
     auto& registry = mWorld->getTextureRegistry();
     const sf::IntRect rect = registry.textureRect(mEditTextureId,
                                                  mEditTileCol, mEditTileRow);
