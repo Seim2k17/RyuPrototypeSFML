@@ -160,7 +160,10 @@ void World::draw() {
         auto player = mEventManager.requestPlayer();
         player->drawRaycasts(debugDrawer);
 
-        b2World_Draw(mPhysics.getPhysicsWorldId(), &debugDrawer.GetDebugDraw());
+        // NOTE: no b2World_Draw here: the scene colliders (tile hulls,
+        // invisible colliders) are shown by the level editor's collider
+        // tool now. The P overlay only keeps the image sizes, the
+        // character collision box, the pivot points and the raycasts.
 
         // Draw pivot points (center) of all physics bodies as small red +
         const float pivotSize = 4.f; // half-length of each cross arm
@@ -198,25 +201,19 @@ void World::draw() {
                         centerPx.y + localPx.x * sinA + localPx.y * cosA };
                 };
 
-                if (not obj.mHasPhysics)
-                {
-                    // decorative/collision-free: light-blue borders of the
-                    // texture/tile rect (their bodies carry no shapes, so
-                    // the box2d debug draw paints nothing on top of it)
-                    sf::RectangleShape rect(sf::Vector2f{
-                        Converter::metersToPixels(obj.mSize.x),
-                        Converter::metersToPixels(obj.mSize.y) });
-                    rect.setOrigin(rect.getSize() / 2.f);
-                    rect.setPosition(centerPx);
-                    rect.setRotation(sf::radians(angleRad));
-                    rect.setFillColor(sf::Color::Transparent);
-                    rect.setOutlineColor(sf::Color(120, 190, 255, 220));
-                    rect.setOutlineThickness(-1.f);
-                    mWindow.draw(rect);
-                }
-                // colliding objects: the box2d debug draw already paints
-                // their shapes in the physics colors (boxes and authored
-                // polygonal hulls alike) - nothing extra needed
+                // light-blue borders of EVERY object's image/tile rect
+                // (its mSize): colliding and decorative ones alike - the
+                // colliders themselves are the collider tool's job
+                sf::RectangleShape rect(sf::Vector2f{
+                    Converter::metersToPixels(obj.mSize.x),
+                    Converter::metersToPixels(obj.mSize.y) });
+                rect.setOrigin(rect.getSize() / 2.f);
+                rect.setPosition(centerPx);
+                rect.setRotation(sf::radians(angleRad));
+                rect.setFillColor(sf::Color::Transparent);
+                rect.setOutlineColor(sf::Color(120, 190, 255, 220));
+                rect.setOutlineThickness(-1.f);
+                mWindow.draw(rect);
             }
             for (const auto& obj : sceneObjects.at(activeLevel))
             {
@@ -238,7 +235,9 @@ void World::draw() {
             }
         }
 
-        // Draw pivot for character
+        // Draw pivot for character + its collision box (the ONLY
+        // collider the P overlay shows; the scene colliders belong to
+        // the collider tool now)
         if (player && !B2_IS_NULL(player->getBody()))
         {
             b2Vec2 charPos = b2Body_GetPosition(player->getBody());
@@ -248,6 +247,18 @@ void World::draw() {
                 v.position += charPosPx;
             }
             mWindow.draw(pivotLines, 4, sf::PrimitiveType::Lines);
+
+            const auto charRect = mPhysics.getCharacterRect(
+                player->getCharacterName());
+            sf::RectangleShape charBox(charRect.sizePx);
+            charBox.setOrigin(charBox.getSize() / 2.f);
+            charBox.setPosition(sf::Vector2f{
+                Converter::metersToPixels(charRect.centerM.x),
+                Converter::metersToPixels(charRect.centerM.y) });
+            charBox.setFillColor(sf::Color::Transparent);
+            charBox.setOutlineColor(sf::Color(255, 160, 60, 220));
+            charBox.setOutlineThickness(-1.f);
+            mWindow.draw(charBox);
         }
 
         // force sfml to restore its texture state
