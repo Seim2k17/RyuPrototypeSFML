@@ -7735,13 +7735,37 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
                     beginGroupRename(mGroupActionId);
                     ImGui::CloseCurrentPopup();
                 }
-                if (ImGui::Selectable("Delete group"))
+                // right-clicking a group that is part of the multi-group
+                // selection deletes EVERY selected group (their members
+                // fall back to ungrouped, like a single delete does);
+                // a right-click on an unselected group deletes only it
+                const bool deleteWholeSelection
+                    = isGroupSelected(mGroupActionId)
+                    and mSelectedGroupIds.size() > 1;
+                const std::string deleteLabel = deleteWholeSelection
+                    ? fmt::format("Delete groups ({} selected)",
+                                  mSelectedGroupIds.size())
+                    : std::string("Delete group");
+                if (ImGui::Selectable(deleteLabel.c_str()))
                 {
-                    if (isGroupSelected(mGroupActionId))
+                    if (deleteWholeSelection)
                     {
+                        const std::vector<std::string> selected
+                            = mSelectedGroupIds;
                         clearGroupSelection();
+                        for (const auto& groupId : selected)
+                        {
+                            deleteObjectGroup(groupId);
+                        }
                     }
-                    deleteObjectGroup(mGroupActionId);
+                    else
+                    {
+                        if (isGroupSelected(mGroupActionId))
+                        {
+                            clearGroupSelection();
+                        }
+                        deleteObjectGroup(mGroupActionId);
+                    }
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::EndPopup();
