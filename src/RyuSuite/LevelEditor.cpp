@@ -8110,21 +8110,30 @@ Editor::drawCleanupTilesetsWindow()
                                 "their parameters");
             if (ImGui::Button("Delete"))
             {
+                // remove ONLY the deleted entries from the registry: a
+                // full load() would destroy the texture objects the
+                // built sprites of the current level still point at
+                // (they would all render white until a restart)
+                SceneTextureRegistry* registry
+                    = mWorld != nullptr
+                        ? &mWorld->getTextureRegistry() : nullptr;
                 for (const auto& file : mCleanupUnusedFiles)
                 {
                     std::error_code ec;
+                    const std::filesystem::path path{ file };
+                    if (path.extension() == ".png")
+                    {
+                        if (registry != nullptr)
+                        {
+                            registry->remove(path.stem().string());
+                        }
+                    }
                     std::filesystem::remove(file, ec);
                 }
                 fmt::print("LevelEditor: cleanup: deleted {} file(s).\n",
                            mCleanupUnusedFiles.size());
                 mCleanupUnusedFiles.clear();
                 mShowCleanupTilesets = false;
-                // rebuild the registry: the deleted entries must not
-                // stay registered (a restart would also do it)
-                if (mWorld != nullptr)
-                {
-                    mWorld->getTextureRegistry().load("assets/scenes");
-                }
             }
             ImGui::SameLine();
             if (ImGui::Button("Cancel")) { mShowCleanupTilesets = false; }

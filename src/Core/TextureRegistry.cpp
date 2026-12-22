@@ -264,6 +264,19 @@ SceneTextureRegistry::refreshTileset(const std::string& id)
     return mEntries.at(id).loaded;
 }
 
+void
+SceneTextureRegistry::remove(const std::string& id)
+{
+    if (mEntries.erase(id) == 0) { return; }
+    const auto dropId = [&id](std::vector<std::string>& ids)
+    {
+        ids.erase(std::remove(ids.begin(), ids.end(), id), ids.end());
+    };
+    dropId(mImageIds);
+    dropId(mTilesetIds);
+    fmt::print("TextureRegistry: removed '{}'.\n", id);
+}
+
 bool
 SceneTextureRegistry::registerImage(const std::string& id,
                                     const std::filesystem::path& path)

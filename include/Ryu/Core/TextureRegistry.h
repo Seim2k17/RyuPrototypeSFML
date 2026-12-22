@@ -130,6 +130,13 @@ class SceneTextureRegistry
     /// from parameters; false when the png does not exist or fails to load
     bool refreshTileset(const std::string& id);
 
+    /// removes \p id (whole image or tileset) from the registry: the
+    /// entry and its texture object are destroyed - the caller must
+    /// guarantee that NOTHING still references the texture (the level
+    /// editor's tileset cleanup removes only unused entries); a no-op
+    /// for unknown ids
+    void remove(const std::string& id);
+
     /// registers (or refreshes) a WHOLE-IMAGE texture \p id from \p path;
     /// used by the level editor after it baked a group of tile objects
     /// into one new png at runtime; false when the file is missing or
