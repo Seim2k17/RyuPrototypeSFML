@@ -24,7 +24,9 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <numeric>
+#include <regex>
 #include <filesystem>
 #include <optional>
 #include <deque>
@@ -3191,8 +3193,17 @@ Editor::drawEditorSettings()
             // scene zoom, all ImGui window positions (imgui.ini)
             if (mLayoutSaveHook) { mLayoutSaveHook(); }
         }
+
+        ImGui::Separator();
+        ImGui::TextWrapped("Tileset cleanup: deletes every png (+ its json "
+                           "sidecar) in assets/scenes/tilesets that no "
+                           "level json references - generated perspective "
+                           "kits accumulate there over time.");
+        if (ImGui::Button("Cleanup tilesets...")) { beginCleanupTilesets(); }
     }
     ImGui::End();
+
+    drawCleanupTilesetsWindow();
 }
 
 /// ---- tile placement tools (TilePlacer / TileRemover) -------------------
@@ -7961,6 +7972,165 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
     drawEditorSettings();
     drawPerspectiveTilesWindow();
     drawToolContextMenu();
+}
+
+std::set<std::string>
+Editor::usedTilesetIds() const
+{
+    std::set<std::string> ids;
+    // semantic mapping (semanticId -> concrete textureId): objects may
+    // store the semantic id, the cleanup must keep the mapped tileset
+    std::map<std::string, std::string> semanticToTexture;
+    try
+    {
+        std::ifstream in("assets/scenes/semantic.json");
+        if (in.is_open())
+        {
+            const nlohmann::json data = nlohmann::json::parse(in);
+            for (auto it = data.begin(); it != data.end(); ++it)
+            {
+                semanticToTexture[it.key()]
+                    = it->value("textureId", std::string());
+            }
+        }
+    }
+    catch (const std::exception&) { /* no semantic file = all concrete */ }
+    const auto resolve = [&](std::string id)
+    {
+        const auto it = semanticToTexture.find(id);
+        if (it != semanticToTexture.end()) { return it->second; }
+        return id;
+    };
+
+    // every levelN.json's objects -> textureId
+    const std::regex levelFileRe("^level(\\d+)\\.json$");
+    std::error_code ec;
+    if (std::filesystem::exists("assets/levels", ec))
+    {
+        for (const auto& entry :
+             std::filesystem::directory_iterator{ "assets/levels" })
+        {
+            std::smatch match;
+            const std::string filename
+                = entry.path().filename().string();
+            if (not std::regex_match(filename, match, levelFileRe))
+            {
+                continue;
+            }
+            try
+            {
+                std::ifstream in(entry.path());
+                const nlohmann::json data = nlohmann::json::parse(in);
+                for (const auto& object : data.at("objects"))
+                {
+                    ids.insert(resolve(
+                        object.value("textureId", std::string())));
+                }
+            }
+            catch (const std::exception& e)
+            {
+                fmt::print("LevelEditor: cleanup: could not parse {}: "
+                            "{}.\n",
+                            filename, e.what());
+            }
+        }
+    }
+    // editor-session keepers: the current brush, the perspective working
+    // kit and its frozen snapshot (they regenerate when deleted, but
+    // losing the brush mid-session is more confusing than freeing them)
+    ids.insert(mEditTextureId);
+    ids.insert(mPerspectiveParams.tilesetId);
+    ids.insert(mPerspectiveSnapshotId);
+    return ids;
+}
+
+void
+Editor::beginCleanupTilesets()
+{
+    mCleanupUnusedFiles.clear();
+    const std::set<std::string> used = usedTilesetIds();
+    std::error_code ec;
+    if (not std::filesystem::exists("assets/scenes/tilesets", ec))
+    {
+        return;
+    }
+    for (const auto& entry :
+         std::filesystem::directory_iterator{ "assets/scenes/tilesets" })
+    {
+        if (entry.path().extension() != ".png") { continue; }
+        if (used.contains(entry.path().stem().string())) { continue; }
+        mCleanupUnusedFiles.push_back(entry.path().string());
+        const auto sidecar = entry.path().parent_path()
+            / (entry.path().stem().string() + ".json");
+        if (std::filesystem::exists(sidecar, ec))
+        {
+            mCleanupUnusedFiles.push_back(sidecar.string());
+        }
+    }
+    std::sort(mCleanupUnusedFiles.begin(), mCleanupUnusedFiles.end());
+    mShowCleanupTilesets = true;
+    fmt::print("LevelEditor: cleanup scan: {} unused file(s) in "
+               "assets/scenes/tilesets.\n",
+               mCleanupUnusedFiles.size());
+}
+
+void
+Editor::drawCleanupTilesetsWindow()
+{
+    if (not mShowCleanupTilesets) { return; }
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(420.f, 0.f), ImGuiCond_Appearing);
+    if (ImGui::Begin("Cleanup tilesets", &mShowCleanupTilesets,
+                     ImGuiWindowFlags_NoCollapse))
+    {
+        if (mCleanupUnusedFiles.empty())
+        {
+            ImGui::TextWrapped("Nothing to clean: every tileset in "
+                               "assets/scenes/tilesets is used by a "
+                               "level (or the current editor session).");
+        }
+        else
+        {
+            ImGui::Text("%d file(s) would be deleted from "
+                        "assets/scenes/tilesets:",
+                        static_cast<int>(mCleanupUnusedFiles.size()));
+            ImGui::BeginChild("unused", ImVec2(-FLT_MIN, 160.f), true);
+            for (const auto& file : mCleanupUnusedFiles)
+            {
+                ImGui::TextWrapped("%s",
+                    std::filesystem::path(file).filename().string()
+                        .c_str());
+            }
+            ImGui::EndChild();
+            ImGui::TextDisabled("tilesets used by the levels, the current "
+                                "brush and the perspective working kit "
+                                "are kept; deleted kits regenerate from "
+                                "their parameters");
+            if (ImGui::Button("Delete"))
+            {
+                for (const auto& file : mCleanupUnusedFiles)
+                {
+                    std::error_code ec;
+                    std::filesystem::remove(file, ec);
+                }
+                fmt::print("LevelEditor: cleanup: deleted {} file(s).\n",
+                           mCleanupUnusedFiles.size());
+                mCleanupUnusedFiles.clear();
+                mShowCleanupTilesets = false;
+                // rebuild the registry: the deleted entries must not
+                // stay registered (a restart would also do it)
+                if (mWorld != nullptr)
+                {
+                    mWorld->getTextureRegistry().load("assets/scenes");
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel")) { mShowCleanupTilesets = false; }
+        }
+    }
+    ImGui::End();
 }
 
 } // namespace RyuLevel

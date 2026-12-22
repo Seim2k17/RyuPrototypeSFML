@@ -46,6 +46,7 @@
 #include <algorithm>
 #include <deque>
 #include <functional>
+#include <set>
 #include <string>
 
 namespace sf {
@@ -515,6 +516,19 @@ class Editor
     bool createLevelFromName(const std::string& name);
     /// editor-settings window (undo steps, settings file)
     void drawEditorSettings();
+    /// tileset cleanup: collects the concrete tileset ids every level
+    /// json references (semantic ids resolved to their mapping) - the
+    /// keep-set of the cleanup
+    std::set<std::string> usedTilesetIds() const;
+    /// scans assets/scenes/tilesets for pngs no level uses (png + json
+    /// sidecar) and opens the confirm window
+    void beginCleanupTilesets();
+    /// confirm window: lists the unused files, Delete removes them and
+    /// reloads the texture registry
+    void drawCleanupTilesetsWindow();
+    /// editor-only state of the cleanup window: unused files to delete
+    bool mShowCleanupTilesets{ false };
+    std::vector<std::string> mCleanupUnusedFiles;
     void saveEditorSettings();
     void loadEditorSettings();
     void drawSelectionModeHud();
