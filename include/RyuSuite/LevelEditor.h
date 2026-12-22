@@ -532,6 +532,9 @@ class Editor
     /// the overview for later refinements
     void drawSummaryWindow();
     bool mShowSummary{ false };
+    /// texture whose summary row was clicked (row highlight); the click
+    /// itself multi-selects the objects using it
+    std::string mSummaryMarkedTexture;
     /// editor-only state of the cleanup window: unused files to delete
     bool mShowCleanupTilesets{ false };
     std::vector<std::string> mCleanupUnusedFiles;

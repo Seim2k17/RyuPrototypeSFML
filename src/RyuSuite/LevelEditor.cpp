@@ -8142,34 +8142,58 @@ Editor::drawSummaryWindow()
         ImGui::TableSetupColumn("Objects");
         ImGui::TableSetupColumn("Used tiles");
         ImGui::TableHeadersRow();
-        // per-texture: object count + the used tile coordinates
-        std::map<std::string, std::pair<int, std::set<std::pair<int, int>>>>
-            usage;
-        for (const auto& object : objects)
+        // per-texture: object count + the used tile coordinates + the
+        // member rows (clicking a row multi-selects its objects)
+        struct TextureUsage
         {
+            int count = 0;
+            std::set<std::pair<int, int>> tiles;
+            std::vector<int> indices;
+        };
+        std::map<std::string, TextureUsage> usage;
+        for (int i = 0; i < static_cast<int>(objects.size()); ++i)
+        {
+            const auto& object = objects.at(static_cast<std::size_t>(i));
             if (object.mTextureId.empty()) { continue; }
             auto& entry = usage[object.mTextureId];
-            ++entry.first;
+            ++entry.count;
+            entry.indices.push_back(i);
             if (object.mTileCol >= 0 and object.mTileRow >= 0)
             {
-                entry.second.insert({ object.mTileCol, object.mTileRow });
+                entry.tiles.insert({ object.mTileCol, object.mTileRow });
             }
         }
         for (const auto& [id, data] : usage)
         {
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(id.c_str());
+            // clicking the texture selects EVERY object using it (the
+            // multi-selection outlines + the object list rows); the
+            // bake/delete/duplicate actions act on it directly
+            if (ImGui::Selectable(id.c_str(),
+                                  mSummaryMarkedTexture == id))
+            {
+                clearGroupSelection();
+                mMultiSelectedIndices = data.indices;
+                mMultiSelectAnchorIndex = -1;
+                mSelectedIndex = -1;
+                mLastSelectedIndex = -1;
+                mSelectedBodyId = b2_nullBodyId;
+                mWorld->setSelectedHighlight(b2_nullBodyId);
+                syncMultiSelectionHighlight();
+                mScrollListToSelection = true;
+                mSummaryMarkedTexture = id;
+            }
             ImGui::TableNextColumn();
-            ImGui::Text("%d", data.first);
+            ImGui::Text("%d", data.count);
             ImGui::TableNextColumn();
-            if (data.second.empty())
+            if (data.tiles.empty())
             {
                 ImGui::TextDisabled("whole image");
             }
             else
             {
                 std::string tiles;
-                for (const auto& [col, row] : data.second)
+                for (const auto& [col, row] : data.tiles)
                 {
                     tiles += fmt::format("({},{}) ", col, row);
                 }
@@ -8180,7 +8204,8 @@ Editor::drawSummaryWindow()
     }
     ImGui::TextDisabled("semantic ids appear as stored in the level data - "
                         "the cleanup resolves them to their concrete "
-                        "tileset");
+                        "tileset; click a texture to select all objects "
+                        "using it");
     ImGui::End();
 }
 
