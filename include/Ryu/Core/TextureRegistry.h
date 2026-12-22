@@ -145,8 +145,15 @@ class SceneTextureRegistry
     struct Entry
     {
         std::filesystem::path image;
-        sf::Texture texture;
-        bool loaded = false;
+        /// decoded pixels: loaded LAZILY on first use (ensureLoaded) -
+        /// a registered image costs RAM only when something renders it,
+        /// so the pngs that accumulated in the asset folders (generated
+        /// perspective kits, baked objects, ...) don't bloat the startup
+        mutable sf::Texture texture;
+        mutable bool loaded = false;
+        /// image dimensions, read from the png header at registration
+        /// (no pixel decode)
+        sf::Vector2u size{};
         TilesetInfo tileset;
     };
 
@@ -165,6 +172,9 @@ class SceneTextureRegistry
     /// loads the image + tileset metadata of a registered entry; keeps the
     /// entry registered (but marked unloaded) when the file is gone
     void loadEntry(Entry& entry);
+    /// decodes the entry's image on its FIRST use (no-op when loaded);
+    /// const on purpose: lazy loading mutates only the mutable members
+    void ensureLoaded(const Entry& entry) const;
 
     /// legacy enum names seeded with the former hard-coded paths
     void addLegacyEntries(const std::string& scenesDirectory);

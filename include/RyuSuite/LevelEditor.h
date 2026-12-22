@@ -63,14 +63,18 @@ class Editor
     /// tools of the level editor (sidebar); Resize/Rotate = transform modes
     enum class Tool {
         None,        /// no tool: plain game view, no selection interactions
+        Move,        /// move mode: drag the selected objects around
         Resize,      /// resize mode: hover/click/drag objects in the game view
         Rotate,      /// rotate mode: rotate objects around a movable pivot point
-        Edit,        /// placeholder, not implemented yet
         TilePlacer,  /// paint grid cells with the selected tileset tile
         TileRemover, /// erase tile-sized objects from grid cells
         /// invisible colliders: draw Box2D-only polygons over the tiles
         /// directly in the scene view (nodes draggable, extendable)
-        ColliderPlacer
+        ColliderPlacer,
+        /// ruler: LMB drag in the game view measures a distance in world
+        /// pixels + the angle from the ground (like the reference-image
+        /// ruler); the measurement stays until the next drag
+        Ruler
     };
 
     Editor();
@@ -163,7 +167,8 @@ class Editor
     bool transformModeActive() const
     {
         return mActiveTool == Tool::Resize || mActiveTool == Tool::Rotate
-            || tileToolActive() || colliderToolActive();
+            || mActiveTool == Tool::Move || tileToolActive()
+            || colliderToolActive();
     }
 
   private:
@@ -614,6 +619,15 @@ class Editor
     /// scrolls the object list to the selected row on the next list pass
     /// (set when the selection was changed from the scene view / arrows)
     bool mScrollListToSelection;
+    /// ruler tool overlay: the measured line + its label, drawn into the
+    /// ImGui foreground draw list while the ruler tool is active
+    void drawRulerOverlay();
+    /// ruler tool state (world px): LMB drag opens the measurement, it
+    /// stays visible until the next drag starts a new one
+    sf::Vector2f mRulerStartPx{ 0.f, 0.f };
+    sf::Vector2f mRulerEndPx{ 0.f, 0.f };
+    bool mRulerDragging{ false };
+    bool mRulerValid{ false };
     /// rubber-band selection in the game view (no transform tool): a
     /// left drag on empty space opens a selection rectangle (same
     /// drag-open as the collider tool); on release every intersecting

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 
 namespace
@@ -86,6 +87,32 @@ isTilesetId(const std::vector<std::string>& tilesetIds, const std::string& id)
 
 } // anonymous namespace
 
+/// image dimensions straight from the png header (8-byte signature +
+/// IHDR chunk), no pixel decode; false when \p path is no parseable png
+bool readPngSize(const std::filesystem::path& path, sf::Vector2u& size)
+{
+    std::ifstream file(path, std::ios::binary);
+    if (not file.is_open()) { return false; }
+    static const unsigned char kPngSig[8] = { 137, 80, 78, 71, 13, 10,
+                                              26, 10 };
+    unsigned char buf[8];
+    file.read(reinterpret_cast<char*>(buf), 8);
+    if (not file or std::memcmp(buf, kPngSig, 8) != 0) { return false; }
+    file.ignore(8); // IHDR chunk length + type
+    unsigned char dims[8];
+    file.read(reinterpret_cast<char*>(dims), 8);
+    if (not file) { return false; }
+    const auto be32 = [](const unsigned char* b)
+    {
+        return (static_cast<unsigned>(b[0]) << 24)
+            | (static_cast<unsigned>(b[1]) << 16)
+            | (static_cast<unsigned>(b[2]) << 8)
+            | static_cast<unsigned>(b[3]);
+    };
+    size = sf::Vector2u{ be32(dims), be32(dims + 4) };
+    return size.x > 0 and size.y > 0;
+}
+
 void
 SceneTextureRegistry::addEntry(const std::string& id,
                                const std::filesystem::path& path,
@@ -94,7 +121,15 @@ SceneTextureRegistry::addEntry(const std::string& id,
     if (mEntries.contains(id)) { return; }
     Entry& entry = mEntries[id];
     entry.image = path;
-    loadEntry(entry);
+    // LAZY registration: only the png header (the dimensions) is read
+    // here; the pixels are decoded on first use (ensureLoaded), so
+    // registered-but-never-rendered images cost no RAM
+    if (not readPngSize(path, entry.size))
+    {
+        // not a parseable png: fall back to a full load attempt (it
+        // also fills the size and keeps the old eager behaviour)
+        loadEntry(entry);
+    }
     if (isTileset)
     {
         entry.tileset = {}; // sidecar/default metadata is applied in loadEntry
@@ -138,6 +173,19 @@ SceneTextureRegistry::loadEntry(Entry& entry)
                    entry.image.string());
         return;
     }
+    entry.size = entry.texture.getSize();
+}
+
+void
+SceneTextureRegistry::ensureLoaded(const Entry& entry) const
+{
+    if (entry.loaded) { return; }
+    entry.loaded = entry.texture.loadFromFile(entry.image);
+    if (not entry.loaded)
+    {
+        fmt::print("TextureRegistry: could not load image '{}'.\n",
+                   entry.image.string());
+    }
 }
 
 void
@@ -168,7 +216,7 @@ SceneTextureRegistry::finalizeTilesetEntry(Entry& entry)
     readTilesetSidecar(entry.image.parent_path()
                            / (entry.image.stem().string() + ".json"),
                        entry.tileset);
-    const auto size = entry.texture.getSize();
+    const auto size = entry.size;
     const auto usableX = static_cast<int>(std::max(
         0, static_cast<int>(size.x) - 2 * entry.tileset.margin
             + entry.tileset.spacing));
@@ -304,8 +352,10 @@ SceneTextureRegistry::texture(const std::string& id) const
     int row = -1;
     resolveConcrete(concreteId, col, row);
     const Entry* entry = find(concreteId);
-    if (entry == nullptr or not entry->loaded) { return nullptr; }
-    return &entry->texture;
+    if (entry == nullptr) { return nullptr; }
+    // lazy decode on first use (see Entry::texture)
+    ensureLoaded(*entry);
+    return entry->loaded ? &entry->texture : nullptr;
 }
 
 const SceneTextureRegistry::TilesetInfo*
@@ -328,8 +378,9 @@ SceneTextureRegistry::textureRect(const std::string& id, int tileCol,
     resolveConcrete(concreteId, tileCol, tileRow);
     const Entry* entry = find(concreteId);
     const sf::Vector2u size =
-        (entry != nullptr and entry->loaded) ? entry->texture.getSize()
-                                             : sf::Vector2u{ 8u, 8u };
+        (entry != nullptr and entry->size.x > 0)
+            ? entry->size
+            : sf::Vector2u{ 8u, 8u };
     if (entry == nullptr or tileCol < 0 or tileRow < 0
         or not isTilesetId(mTilesetIds, concreteId))
     {

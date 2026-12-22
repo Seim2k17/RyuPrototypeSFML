@@ -2616,8 +2616,10 @@ void
 Editor::beginGroupDrag(DragMode mode, int handle,
                         const sf::Vector2f& mouseWorldPosPx)
 {
-    if (mWorld == nullptr or mSelectedGroupIds.empty()) { return; }
-    const auto members = selectedGroupsMemberIndices();
+    if (mWorld == nullptr) { return; }
+    // the drag acts on the whole current selection: group members, the
+    // row multi-selection (move tool) or the single selected object
+    const auto members = selectionActionIndices();
     if (members.empty()) { return; }
     const auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
     mGroupDragIndices = members;
@@ -2818,6 +2820,38 @@ Editor::endGroupDrag()
     mGroupDragBodyIds.clear();
     mDragMode = DragMode::None;
     mDragHandle = -1;
+}
+
+void
+Editor::drawRulerOverlay()
+{
+    if (mActiveTool != Tool::Ruler or not mRulerValid) { return; }
+    // world px -> screen px, same factor the panels and the collider
+    // net use; the measurement itself is in WORLD px so it stays
+    // correct at every scene zoom
+    const float scale = dockZoom();
+    auto* drawList = ImGui::GetForegroundDrawList();
+    const ImVec2 pStart{ mRulerStartPx.x * scale, mRulerStartPx.y * scale };
+    const ImVec2 pEnd{ mRulerEndPx.x * scale, mRulerEndPx.y * scale };
+    const auto rulerCol = IM_COL32(60, 255, 60, 210);
+    // faint horizontal ground guide through the start point visualizes
+    // where the angle is measured from (same look as the reference ruler)
+    const auto guideCol = IM_COL32(60, 255, 60, 80);
+    drawList->AddLine(ImVec2(pStart.x, pStart.y), ImVec2(pEnd.x, pStart.y),
+                      guideCol, 1.f);
+    drawList->AddLine(pStart, pEnd, rulerCol, 2.f);
+    drawList->AddCircleFilled(pStart, 3.f, rulerCol);
+    drawList->AddCircleFilled(pEnd, 3.f, rulerCol);
+    // length + angle from the ground (horizontal), positive upwards
+    const float dx = mRulerEndPx.x - mRulerStartPx.x;
+    const float dy = mRulerEndPx.y - mRulerStartPx.y;
+    const float lengthPx = std::sqrt(dx * dx + dy * dy);
+    const float angleDeg = std::atan2(-dy, dx) * 180.f / 3.14159265359f;
+    char label[64];
+    std::snprintf(label, sizeof(label), "%.1f px | %.1f deg", lengthPx,
+                  angleDeg);
+    drawList->AddText(ImVec2(pEnd.x + 8.f, pEnd.y - 8.f),
+                      IM_COL32(255, 255, 255, 220), label);
 }
 
 void
@@ -4202,20 +4236,20 @@ Editor::drawToolSidebar()
         if (active) { ImGui::PopStyleColor(2); }
     };
 
+    toolButton("Move", Tool::Move);
     toolButton("Resize", Tool::Resize);
     toolButton("Rotate", Tool::Rotate);
     toolButton("Tile paint", Tool::TilePlacer);
     toolButton("Tile erase", Tool::TileRemover);
     toolButton("Collider", Tool::ColliderPlacer);
+    // ruler: measures distances in the game view like the reference-image
+    // ruler (LMB drag; the measurement stays until the next drag)
+    toolButton("Ruler", Tool::Ruler);
     ImGui::Separator();
     if (ImGui::Button("Perspective tiles...", ImVec2(-FLT_MIN, 0.f)))
     {
         mShowPerspectiveTiles = true;
     }
-    ImGui::Separator();
-    ImGui::BeginDisabled();
-    toolButton("Edit", Tool::Edit);
-    ImGui::EndDisabled();
     ImGui::Separator();
 
     ImGui::Text("Scene zoom");
@@ -5170,8 +5204,10 @@ Editor::drawToolContextMenu()
             if (active) { ImGui::PopStyleColor(2); }
         };
 
+        modeButton("Move", Tool::Move);
         modeButton("Resize", Tool::Resize);
         modeButton("Rotate", Tool::Rotate);
+        modeButton("Ruler", Tool::Ruler);
         ImGui::Separator();
         modeButton("Tile paint (LMB place / RMB erase)", Tool::TilePlacer);
         modeButton("Tile erase", Tool::TileRemover);
@@ -5224,6 +5260,29 @@ Editor::switchTool(Tool tool)
         // entering the collider tool: colliders are edited free-standing,
         // no persistent object selection from the list
         exitSelectionMode();
+    }
+    if (tool == Tool::Move)
+    {
+        // move mode works on the current selection (group(s), rows or
+        // the selected object) and needs no markers: keep everything
+        // as it is, only a stale live-drag must never survive
+        mDragMode = DragMode::None;
+        mGroupDragIndices.clear();
+        return;
+    }
+    if (tool == Tool::Ruler)
+    {
+        // fresh measurement surface; nothing is selected (the ruler
+        // ignores the selection entirely)
+        exitSelectionMode();
+        mRulerDragging = false;
+        mRulerValid = false;
+        return;
+    }
+    if (mActiveTool == Tool::Ruler)
+    {
+        mRulerDragging = false;
+        mRulerValid = false;
     }
     if (tool == Tool::Resize || tool == Tool::Rotate)
     {
@@ -5348,6 +5407,44 @@ Editor::handleMouseEvent(const sf::Event &event, const sf::Vector2f &mouseWorldP
         return;
     }
 
+    // ruler tool: LMB drag measures in world px (the line + its length
+    // and angle stay until the next drag); right clicks fall through so
+    // the tool context menu still opens (the ruler uses the LMB only)
+    if (mActiveTool == Tool::Ruler
+        and not (event.is<sf::Event::MouseButtonPressed>()
+                 and event.getIf<sf::Event::MouseButtonPressed>()->button
+                         == sf::Mouse::Button::Right))
+    {
+        if (const auto* pressed = event.getIf<sf::Event::MouseButtonPressed>())
+        {
+            if (pressed->button == sf::Mouse::Button::Left)
+            {
+                mRulerDragging = true;
+                mRulerValid = true;
+                mRulerStartPx = mouseWorldPosPx;
+                mRulerEndPx = mouseWorldPosPx;
+            }
+            return;
+        }
+        if (event.is<sf::Event::MouseMoved>())
+        {
+            if (mRulerDragging) { mRulerEndPx = mouseWorldPosPx; }
+            return;
+        }
+        if (const auto* released
+                = event.getIf<sf::Event::MouseButtonReleased>())
+        {
+            if (released->button == sf::Mouse::Button::Left
+                and mRulerDragging)
+            {
+                mRulerEndPx = mouseWorldPosPx;
+                mRulerDragging = false;
+            }
+            return;
+        }
+        return;
+    }
+
     // right click: context menu with the editor tools at the cursor; an
     // object under the cursor is selected first when NOTHING is selected
     // yet, so the menu's selection actions (duplicate, delete, remove
@@ -5374,7 +5471,8 @@ Editor::handleMouseEvent(const sf::Event &event, const sf::Vector2f &mouseWorldP
         }
     }
 
-    if (mActiveTool != Tool::Resize && mActiveTool != Tool::Rotate)
+    if (mActiveTool != Tool::Resize && mActiveTool != Tool::Rotate
+        && mActiveTool != Tool::Move)
     {
         // no transform tool: hover highlights the object, a left click
         // selects it (orange fill, no handles); a left drag on EMPTY
@@ -5506,6 +5604,47 @@ Editor::handleMouseEvent(const sf::Event &event, const sf::Vector2f &mouseWorldP
             mMainCharRowSelected = false;
             mWorld->setCharacterSelection({}, {}, false);
             syncEditBuffersFromSelection();
+            return;
+        }
+
+        if (mActiveTool == Tool::Move)
+        {
+            // move tool: a press inside the selection's bounding box
+            // drags the whole selection (groups, ctrl/shift-clicked
+            // rows or the single selected object); a press outside
+            // replaces the selection with what is under the cursor
+            // (empty space deselects, an object starts moving IT)
+            std::vector<int> indices = selectionActionIndices();
+            bool inside = false;
+            if (not indices.empty())
+            {
+                const sf::FloatRect bbox = groupBBox(indices);
+                inside = mouseWorldPosPx.x
+                        >= bbox.position.x - kGroupPressTolerance
+                    and mouseWorldPosPx.x
+                           <= bbox.position.x + bbox.size.x
+                                  + kGroupPressTolerance
+                    and mouseWorldPosPx.y
+                           >= bbox.position.y - kGroupPressTolerance
+                    and mouseWorldPosPx.y
+                           <= bbox.position.y + bbox.size.y
+                                  + kGroupPressTolerance;
+            }
+            if (not inside)
+            {
+                clearGroupSelection();
+                mMultiSelectedIndices.clear();
+                mMultiSelectAnchorIndex = -1;
+                mSelectedIndex = -1;
+                mSelectedBodyId = b2_nullBodyId;
+                syncMultiSelectionHighlight();
+                selectObjectAt(mouseWorldPosPx);
+                indices = selectionActionIndices();
+            }
+            if (not indices.empty())
+            {
+                beginGroupDrag(DragMode::Move, -1, mouseWorldPosPx);
+            }
             return;
         }
 
@@ -5706,6 +5845,7 @@ Editor::drawSelectionModeHud()
 {
     // the text belongs purely to the active tool state, not to an object
     if (mActiveTool != Tool::Resize && mActiveTool != Tool::Rotate
+        && mActiveTool != Tool::Move && mActiveTool != Tool::Ruler
         && not tileToolActive()) { return; }
 
     // pinned to the bottom-right corner just below the (zoomed) scene so
@@ -5723,6 +5863,14 @@ Editor::drawSelectionModeHud()
     const char* modeText = "tool active";
     if (mActiveTool == Tool::Rotate) { modeText = "rotate-mode active"; }
     else if (mActiveTool == Tool::Resize) { modeText = "resize-mode active"; }
+    else if (mActiveTool == Tool::Move)
+    {
+        modeText = "move-mode active (drag the selection)";
+    }
+    else if (mActiveTool == Tool::Ruler)
+    {
+        modeText = "ruler active (drag to measure)";
+    }
     else if (mActiveTool == Tool::TilePlacer)
     {
         modeText = "tile-placer active (LMB place, RMB erase)";
@@ -7214,6 +7362,7 @@ Editor::createEditorWidgets(bool *p_open)
 
     drawToolSidebar();
     drawSceneColliderTool();
+    drawRulerOverlay();
     drawGroupSelectionOverlay();
     if (mParallaxSyncNeeded && mWorld != nullptr)
     {
