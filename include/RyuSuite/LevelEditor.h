@@ -526,6 +526,12 @@ class Editor
     /// confirm window: lists the unused files, Delete removes them and
     /// reloads the texture registry
     void drawCleanupTilesetsWindow();
+    /// scene summary window: object counts of the selected level
+    /// (static/dynamic, physics/decorative, per group) and the used
+    /// tilesets/whole images with per-texture object + tile usage -
+    /// the overview for later refinements
+    void drawSummaryWindow();
+    bool mShowSummary{ false };
     /// editor-only state of the cleanup window: unused files to delete
     bool mShowCleanupTilesets{ false };
     std::vector<std::string> mCleanupUnusedFiles;

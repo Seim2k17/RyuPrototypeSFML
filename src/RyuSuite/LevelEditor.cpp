@@ -7954,6 +7954,8 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
         ImGui::SameLine();
         if (ImGui::Button("Save level")) { saveLevel(); }
         ImGui::SameLine();
+        if (ImGui::Button("Summary")) { mShowSummary = true; }
+        ImGui::SameLine();
         if (ImGui::Button("Editor settings")) { mShowEditorSettings = true; }
 
         ImGui::Separator();
@@ -7966,6 +7968,7 @@ if (ImGui::BeginChild("Objects", ImVec2(0, 200),
 
     drawSelectionModeHud();
     drawRenameWindow();
+    drawSummaryWindow();
     drawBakeNameWindow();
     drawGroupRenameWindow();
     drawCreateLevelWindow();
@@ -8072,6 +8075,113 @@ Editor::beginCleanupTilesets()
     fmt::print("LevelEditor: cleanup scan: {} unused file(s) in "
                "assets/scenes/tilesets.\n",
                mCleanupUnusedFiles.size());
+}
+
+void
+Editor::drawSummaryWindow()
+{
+    if (not mShowSummary or mWorld == nullptr) { return; }
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(460.f, 460.f), ImGuiCond_Appearing);
+    if (not ImGui::Begin("Scene summary", &mShowSummary))
+    {
+        ImGui::End();
+        return;
+    }
+    const auto& objects = mWorld->getSceneObjects().at(mSelectedLevel);
+    ImGui::Text("Level: %s", mSelectedLevel._to_string());
+
+    // ---- object counts ----
+    int dynamic = 0;
+    int withPhysics = 0;
+    int textured = 0;
+    for (const auto& object : objects)
+    {
+        if (object.mType == b2BodyType::b2_dynamicBody) { ++dynamic; }
+        if (object.mHasPhysics) { ++withPhysics; }
+        if (not object.mTextureId.empty()) { ++textured; }
+    }
+    ImGui::Text("Objects: %d  (static: %d, dynamic: %d)",
+                static_cast<int>(objects.size()),
+                static_cast<int>(objects.size()) - dynamic, dynamic);
+    ImGui::Text("With collider: %d, decorative: %d", withPhysics,
+                static_cast<int>(objects.size()) - withPhysics);
+    ImGui::Text("Textured: %d, invisible colliders: %d", textured,
+                static_cast<int>(objects.size()) - textured);
+
+    // ---- per-group counts ----
+    if (not mObjectGroups.empty())
+    {
+        ImGui::Separator();
+        ImGui::TextUnformatted("Groups");
+        for (const auto& [gid, gname] : mObjectGroups)
+        {
+            ImGui::BulletText("%s: %d member(s)", gname.c_str(),
+                static_cast<int>(groupMemberIndices(gid).size()));
+        }
+        int ungrouped = 0;
+        for (const auto& object : objects)
+        {
+            if (object.mGroupId.empty()) { ++ungrouped; }
+        }
+        ImGui::BulletText("(no group): %d member(s)", ungrouped);
+    }
+
+    // ---- used tilesets / whole images ----
+    ImGui::Separator();
+    ImGui::TextUnformatted("Used textures");
+    if (ImGui::BeginTable("summaryTextures", 3,
+                          ImGuiTableFlags_Borders
+                              | ImGuiTableFlags_RowBg
+                              | ImGuiTableFlags_ScrollY))
+    {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("Texture");
+        ImGui::TableSetupColumn("Objects");
+        ImGui::TableSetupColumn("Used tiles");
+        ImGui::TableHeadersRow();
+        // per-texture: object count + the used tile coordinates
+        std::map<std::string, std::pair<int, std::set<std::pair<int, int>>>>
+            usage;
+        for (const auto& object : objects)
+        {
+            if (object.mTextureId.empty()) { continue; }
+            auto& entry = usage[object.mTextureId];
+            ++entry.first;
+            if (object.mTileCol >= 0 and object.mTileRow >= 0)
+            {
+                entry.second.insert({ object.mTileCol, object.mTileRow });
+            }
+        }
+        for (const auto& [id, data] : usage)
+        {
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(id.c_str());
+            ImGui::TableNextColumn();
+            ImGui::Text("%d", data.first);
+            ImGui::TableNextColumn();
+            if (data.second.empty())
+            {
+                ImGui::TextDisabled("whole image");
+            }
+            else
+            {
+                std::string tiles;
+                for (const auto& [col, row] : data.second)
+                {
+                    tiles += fmt::format("({},{}) ", col, row);
+                }
+                ImGui::TextUnformatted(tiles.c_str());
+            }
+        }
+        ImGui::EndTable();
+    }
+    ImGui::TextDisabled("semantic ids appear as stored in the level data - "
+                        "the cleanup resolves them to their concrete "
+                        "tileset");
+    ImGui::End();
 }
 
 void
